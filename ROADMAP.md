@@ -17,8 +17,17 @@ Working notes for continuing development. Check each item with
 - `bench` command and a benchmark table in the README
 - Browser app with live chip map
 
-## Next, most valuable first
-1. Better placer cooling.
+## Next
+Nothing planned. Everything above is built and tested.
+
+## Tried and not kept
+Placer tuning, 16 seeds each on Pong, the RISC-V core and the Snake console, at
+0.6 effort. No change below gave a consistent gain beyond noise (standard errors
+0.4 to 1.5 MHz), so the original settings stayed:
+- cooling factor 0.965 with fewer moves per step, or 0.86 with more, instead of 0.93
+- slower cooling until the move window has fully shrunk
+- weighting timing 70% instead of 50%
+- a sharper focus on critical paths (exponent up to 11 instead of 8)
 
 ## Notes
 - A LUT's truth table is permuted in `bits.rs`; pin 0 of a carry cell is fixed.
