@@ -29,10 +29,26 @@ earlier step shows up as a broken design.
 - `riscv.v`: an RV32I processor. `mandel.s` runs on it, built by the included assembler.
 - `counter.v`: a small one to edit first.
 
+## Carry chains
+Each logic cell passes a carry straight to the next one, so an adder bit costs
+one cell and very little delay. The lookup table computes "propagate", which
+leaves two inputs free to absorb nearby logic such as the inverter in a
+subtractor. Chains are placed as rigid columns. Short adders stay in plain
+logic, because measurements showed chains only pay off from about 8 bits.
+
+| Design | LUTs before | LUTs after | Clock before | Clock after |
+| --- | --- | --- | --- | --- |
+| RISC-V core | 2,091 | 1,742 | 48.2 MHz | 60.3 MHz |
+| Pong | 691 | 644 | 69.0 MHz | 72.4 MHz |
+| Counter | 65 | 53 | 178.3 MHz | 228.8 MHz |
+
+One build each, with seed 1, from `tools/wasm-test.js`. Clock speeds vary by a
+few MHz between seeds and use this project's invented delays.
+
 ## How it is tested
 - **Expressions**: random Verilog expressions are compared with a separate evaluator in the tests.
 - **Whole flow**: designs are compiled to bytes, decoded, and compared with the source logic on random inputs, cycle by cycle.
-- **Proof**: every build can be proved equivalent to its elaborated source. The tests also break finished chips, one switch or truth-table bit at a time; whenever simulation shows a difference, the prover must have rejected the chip.
+- **Proof**: every build can be proved equivalent to its elaborated source. The tests also break finished chips, one switch or truth-table bit at a time; whenever simulation from random states shows a difference, the prover must have rejected the chip.
 - **SAT solver**: 3,000 random formulas are compared with brute force.
 - **Processor**: random programs must print the same results on the core and on a separate instruction-set simulator.
 - **Generated code**: the WebAssembly must match the interpreter on every signal checked.
@@ -56,4 +72,3 @@ node tools/browser-test.js           # needs Chrome
 ## Limits
 - The FPGA is invented and its delays are plausible constants, so reported clock speeds are not those of a real chip.
 - One clock, synchronous resets, two-state logic (no X or Z). Tasks, `while` loops, structs and most SystemVerilog are not supported.
-- Adders use ordinary lookup tables because the fabric has no carry chains yet.

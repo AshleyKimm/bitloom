@@ -68,7 +68,7 @@ fn build(args: &[String]) -> Result<(), String> {
     let (d, nl) = flow::front(&text, top.as_deref(), &files).map_err(|e| format!("{first}:{e}"))?;
     d.warnings.iter().for_each(|w| eprintln!("warning: {w}"));
     let u = flow::usage(&nl);
-    println!("synthesis  {:>7.0?}  {} AND nodes -> {} LUTs, {} flip-flops, {} block RAMs, depth {}", t.elapsed(), d.aig.ands(), u.luts, u.ffs, u.rams, nl.depth);
+    println!("synthesis  {:>7.0?}  {} AND nodes -> {} LUTs ({} with carry), {} flip-flops, {} block RAMs, depth {}", t.elapsed(), d.aig.ands(), u.luts, u.carries, u.ffs, u.rams, nl.depth);
     let t = Instant::now();
     let b = flow::back(&nl, seed, effort)?;
     let name = arch::DEVICES.iter().find(|x| x.1 == b.arch.w).unwrap().0;

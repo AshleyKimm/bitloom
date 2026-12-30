@@ -58,6 +58,27 @@ impl Boxes {
     }
 }
 
+/// First-fit positions (column, bottom row) for every chain, longest first,
+/// or `None` when the grid is too small. Chains start at the foot of a tile.
+pub fn pack_chains(nl: &Netlist, size: usize) -> Option<Vec<(usize, usize)>> {
+    let mut order: Vec<usize> = (0..nl.chains.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(nl.chains[i].len()));
+    let mut columns: Vec<usize> = (1..size - 1).filter(|x| x % 8 != 4).collect();
+    columns.sort_by_key(|x| x.abs_diff(size / 2));
+    let mut top = vec![1; size];
+    let mut out = vec![(0, 0); nl.chains.len()];
+    for i in order {
+        let tall = nl.chains[i].len().div_ceil(LCS);
+        // Even out the columns so that the annealer has room to move chains
+        let x = *columns.iter().filter(|&&x| top[x] + tall < size).min_by_key(|&&x| top[x])?;
+        out[i] = (x, top[x]);
+        top[x] += tall;
+    }
+    Some(out)
+}
+
+const LOOSE: u32 = u32::MAX;
+
 pub struct Placer<'a> {
     nl: &'a Netlist,
     tg: &'a Graph,
@@ -66,12 +87,15 @@ pub struct Placer<'a> {
     /// Per class (logic, RAM, I/O): legal sites and their occupants
     pools: [Vec<Site>; 3],
     occ: Vec<u32>,
+    /// Chain that each cell belongs to
+    chain: Vec<u32>,
     movable: Vec<u32>,
     nets_of: Vec<Vec<u32>>,
     boxes: Boxes,
     weight: Vec<f32>,
     crit: Vec<f32>,
     rng: Rng,
+    scratch: Vec<u32>,
     temp: f32,
     range: f32,
     pub wire: f32,
@@ -112,9 +136,19 @@ impl<'a> Placer<'a> {
         let n = nl.cells.len();
         let mut sites = vec![Site::default(); n];
         let mut occ = vec![EMPTY; size * size * LCS];
+        let mut chain = vec![LOOSE; n];
+        let spots = pack_chains(nl, size).expect("device was chosen to fit the chains");
+        for (i, (cells, (x, y))) in nl.chains.iter().zip(spots).enumerate() {
+            for (k, &c) in cells.iter().enumerate() {
+                let s = Site { x: x as u16, y: (y + k / LCS) as u16, z: (k % LCS) as u16 };
+                chain[c as usize] = i as u32;
+                sites[c as usize] = s;
+                occ[Self::slot(size, s)] = c;
+            }
+        }
         for (c, pool) in pools.iter().enumerate() {
-            let mut free = pool.clone();
-            for i in (0..n).filter(|&i| class(&nl.cells[i].kind) == c) {
+            let mut free: Vec<Site> = pool.iter().copied().filter(|&s| occ[Self::slot(size, s)] == EMPTY).collect();
+            for i in (0..n).filter(|&i| class(&nl.cells[i].kind) == c && chain[i] == LOOSE) {
                 let s = free.swap_remove(rng.below(free.len()));
                 sites[i] = s;
                 occ[Self::slot(size, s)] = i as u32;
@@ -145,9 +179,10 @@ impl<'a> Placer<'a> {
         let movable = (0..n as u32).collect();
         let conns = *tg.at.last().unwrap() as usize;
         let mut p = Placer {
-            nl, tg, size, sites, pools, occ, movable, nets_of, boxes, weight,
+            nl, tg, size, sites, pools, occ, chain, movable, nets_of, boxes, weight,
             crit: vec![0.0; conns],
             rng,
+            scratch: vec![],
             temp: 0.0,
             range: size as f32,
             wire: 0.0,
@@ -239,6 +274,9 @@ impl<'a> Placer<'a> {
     /// Proposes one swap. Returns the cost change if it was accepted.
     fn try_move(&mut self) -> Option<f32> {
         let a = self.movable[self.rng.below(self.movable.len())];
+        if self.chain[a as usize] != LOOSE {
+            return self.move_chain(self.chain[a as usize] as usize, a);
+        }
         let k = class(&self.nl.cells[a as usize].kind);
         let from = self.sites[a as usize];
         let r = self.range.max(if k == 1 { 9.0 } else { 1.0 }) as u16;
@@ -268,32 +306,89 @@ impl<'a> Placer<'a> {
             return None;
         }
         let b = self.occ[Self::slot(self.size, to)];
-        let mut nets = std::mem::take(&mut self.nets_of[a as usize]);
-        let na = nets.len();
-        if b != EMPTY {
-            nets.extend(self.nets_of[b as usize].iter().filter(|n| !nets[..na].contains(n)).copied().collect::<Vec<_>>());
+        if b == EMPTY {
+            return self.attempt(&[(a, to)]);
+        }
+        if self.chain[b as usize] != LOOSE {
+            return None;
+        }
+        self.attempt(&[(a, to), (b, from)])
+    }
+
+    /// Proposes moving a whole chain; loose cells in its way take its place.
+    fn move_chain(&mut self, i: usize, picked: u32) -> Option<f32> {
+        // Every cell of the chain can be picked, but one try per tile is plenty
+        let at = self.sites[picked as usize];
+        if at.z != 0 {
+            return None;
+        }
+        let cells = &self.nl.chains[i];
+        let tall = cells.len().div_ceil(LCS);
+        let foot = self.sites[cells[0] as usize];
+        let r = (self.range as i32).max(1);
+        let mut near = |c: u16, top: usize| {
+            let v = c as i32 + self.rng.below(2 * r as usize + 1) as i32 - r;
+            v.clamp(1, top as i32) as u16
+        };
+        let (x, y) = (near(foot.x, self.size - 2), near(foot.y, self.size - 1 - tall));
+        if x % 8 == 4 || (x, y) == (foot.x, foot.y) {
+            return None;
+        }
+        let mut moves = Vec::with_capacity(cells.len() * 2);
+        let mut evicted = vec![];
+        for (k, &c) in cells.iter().enumerate() {
+            let to = Site { x, y: y + (k / LCS) as u16, z: (k % LCS) as u16 };
+            let b = self.occ[Self::slot(self.size, to)];
+            if b != EMPTY && self.chain[b as usize] != i as u32 {
+                if self.chain[b as usize] != LOOSE {
+                    return None;
+                }
+                evicted.push(b);
+            }
+            moves.push((c, to));
+        }
+        let taken: Vec<Site> = moves.iter().map(|m| m.1).collect();
+        let mut free = cells.iter().map(|&c| self.sites[c as usize]).filter(|s| !taken.contains(s));
+        for b in evicted {
+            moves.push((b, free.next().expect("as many sites are freed as taken")));
+        }
+        self.attempt(&moves)
+    }
+
+    /// Applies the moves, keeping them if the annealing test accepts.
+    fn attempt(&mut self, moves: &[(u32, Site)]) -> Option<f32> {
+        let mut nets = std::mem::take(&mut self.scratch);
+        nets.clear();
+        for &(c, _) in moves {
+            nets.extend_from_slice(&self.nets_of[c as usize]);
+        }
+        if moves.len() <= 2 {
+            // Cheap for the usual one or two cells
+            for i in (0..nets.len()).rev() {
+                if nets[..i].contains(&nets[i]) {
+                    nets.swap_remove(i);
+                }
+            }
+        } else {
+            nets.sort_unstable();
+            nets.dedup();
         }
         let cost = |p: &Self| {
             let w: f32 = nets.iter().map(|&n| p.net_cost(n as usize)).sum();
-            let t = p.cell_timing(a) + if b != EMPTY { p.cell_timing(b) } else { 0.0 };
+            let t: f32 = moves.iter().map(|m| p.cell_timing(m.0)).sum();
             0.5 * w / p.wire + 0.5 * t / p.timing
         };
         let before = cost(self);
-        self.nets_of[a as usize] = nets[..na].to_vec();
-        self.relocate(a, to);
-        if b != EMPTY {
-            self.relocate(b, from);
-        }
+        let old: Vec<Site> = moves.iter().map(|m| self.sites[m.0 as usize]).collect();
+        moves.iter().for_each(|&(c, to)| self.relocate(c, to));
         let delta = cost(self) - before;
+        self.scratch = nets;
         if delta <= 0.0 || self.rng.unit() < (-delta / self.temp).exp() {
-            self.occ[Self::slot(self.size, to)] = a;
-            self.occ[Self::slot(self.size, from)] = b;
+            old.iter().for_each(|&s| self.occ[Self::slot(self.size, s)] = EMPTY);
+            moves.iter().for_each(|&(c, to)| self.occ[Self::slot(self.size, to)] = c);
             return Some(delta);
         }
-        self.relocate(a, from);
-        if b != EMPTY {
-            self.relocate(b, to);
-        }
+        moves.iter().zip(old).for_each(|(&(c, _), s)| self.relocate(c, s));
         None
     }
 

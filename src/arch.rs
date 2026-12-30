@@ -1,7 +1,8 @@
 //! The Bitloom fabric: a grid of tiles joined by unidirectional wires.
 //!
 //! * Edge tiles hold 8 I/O pads.
-//! * Most inner tiles hold 8 logic cells (LUT4 + flip-flop).
+//! * Most inner tiles hold 8 logic cells (LUT4, carry logic, flip-flop). A
+//!   dedicated wire carries from each cell to the next, up the whole column.
 //! * Every eighth column holds 256x16 block RAMs.
 //!
 //! Wires span one or four tiles. Each wire and each input pin is driven by one
@@ -22,6 +23,10 @@ pub mod delay {
     pub const LUT: f32 = 0.40;
     pub const CLK_Q: f32 = 0.35;
     pub const SETUP: f32 = 0.10;
+    /// LUT inputs to carry out (beyond the LUT), per chain bit, and into the sum
+    pub const CARRY_IN: f32 = 0.18;
+    pub const CARRY: f32 = 0.04;
+    pub const CARRY_OUT: f32 = 0.12;
     pub const RAM_CLK_Q: f32 = 1.40;
     pub const RAM_SETUP: f32 = 0.20;
     pub const SPAN1: f32 = 0.24;

@@ -14,6 +14,7 @@ pub struct Usage {
     pub cells: usize,
     pub rams: usize,
     pub pads: usize,
+    pub carries: usize,
 }
 
 pub fn usage(nl: &Netlist) -> Usage {
@@ -22,13 +23,14 @@ pub fn usage(nl: &Netlist) -> Usage {
         .cells
         .iter()
         // A register fed straight from another signal uses its LUT as a wire
-        .filter(|c| matches!(c.kind, Kind::Logic { tt, ff, .. } if !(ff && c.ins.len() == 1 && tt == 0xaaaa)))
+        .filter(|c| matches!(c.kind, Kind::Logic { tt, ff, carry, .. } if carry.is_some() || !(ff && c.ins.len() == 1 && tt == 0xaaaa)))
         .count();
     Usage {
         luts,
         ffs: n(&|k| matches!(k, Kind::Logic { ff: true, .. })),
         cells: n(&|k| matches!(k, Kind::Logic { .. })),
         rams: n(&|k| matches!(k, Kind::Ram { .. })),
+        carries: nl.chains.iter().map(|c| c.len()).sum(),
         pads: n(&|k| matches!(k, Kind::In | Kind::Out)),
     }
 }
@@ -39,6 +41,9 @@ pub fn pick_device(nl: &Netlist) -> Result<usize, String> {
     for (i, &(_, size)) in DEVICES.iter().enumerate() {
         let (l, r, p) = Arch::capacity(size);
         let limit = if i + 1 == DEVICES.len() { l } else { l * 9 / 10 };
+        if crate::place::pack_chains(nl, size).is_none() {
+            continue;
+        }
         if u.cells <= limit && u.rams <= r && u.pads <= p {
             return Ok(size);
         }

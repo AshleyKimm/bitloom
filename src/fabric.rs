@@ -83,6 +83,17 @@ impl Fabric {
             cycles: 0,
         };
         let mut luts = vec![];
+        // Carry-out signals, only for cells whose upper neighbour reads them
+        let mut carry = vec![0; tiles * LCS];
+        for (i, l) in cfg.lut.iter().enumerate() {
+            if l >> 18 & 3 == 1 {
+                let t = i / LCS;
+                if let Some(s) = below(arch, t % arch.w, t / arch.w, i % LCS).filter(|&s| cfg.lut[s] >> 18 & 3 != 0) {
+                    carry[s] = f.vals.len() as u32;
+                    f.vals.push(0);
+                }
+            }
+        }
         for t in 0..tiles {
             let (x, y) = (t % arch.w, t / arch.w);
             match arch.tile(x, y) {
@@ -97,7 +108,28 @@ impl Fabric {
                             *i = f.trace(arch, cfg, arch.in_node(x, y, k * 4 + p))?;
                         }
                         let out = f.node_sig[arch.out_node(x, y, k) as usize];
-                        let lut = Lut { ins, tt: l as u16, out };
+                        let mut lut = Lut { ins, tt: l as u16, out };
+                        if l >> 18 & 3 != 0 {
+                            // Expressed as small LUTs: p, then p ^ cin, and
+                            // p ? cin : operand when the next cell wants it
+                            let cin = match l >> 18 & 3 {
+                                2 => 0,
+                                3 => 1,
+                                _ => match below(arch, x, y, k).map(|s| carry[s]) {
+                                    Some(c) if c != 0 => c,
+                                    _ => return Err("bitstream continues a carry chain that does not exist".into()),
+                                },
+                            };
+                            let p = f.vals.len() as u32;
+                            f.vals.push(0);
+                            luts.push(Lut { out: p, ..lut });
+                            let c = carry[t * LCS + k];
+                            if c != 0 {
+                                let tt = if l >> 20 & 1 == 1 { 0x8d8d } else { 0xd8d8 };
+                                luts.push(Lut { ins: [p, cin, ins[0], 0], tt, out: c });
+                            }
+                            lut = Lut { ins: [p, cin, 0, 0], tt: 0x6666, out };
+                        }
                         if l >> 16 & 1 == 1 {
                             f.regs.push(lut);
                         } else {
@@ -161,6 +193,7 @@ impl Fabric {
         }
         f.comb = ready.into_iter().map(|i| luts[i]).collect();
         f.next = vec![0; f.regs.len()];
+        f.init = f.vals.clone();
         Ok(f)
     }
 
@@ -236,6 +269,14 @@ impl Fabric {
         }
         self.cycles += 1;
     }
+}
+
+/// Site whose carry enters cell `k` of tile (x, y).
+fn below(arch: &Arch, x: usize, y: usize, k: usize) -> Option<usize> {
+    if k > 0 {
+        return Some((y * arch.w + x) * LCS + k - 1);
+    }
+    (y > 0 && arch.tile(x, y - 1) == Tile::Logic).then(|| ((y - 1) * arch.w + x) * LCS + LCS - 1)
 }
 
 #[inline(always)]

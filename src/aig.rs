@@ -6,12 +6,20 @@ pub type Lit = u32;
 pub const F: Lit = 0;
 pub const T: Lit = 1;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Longest run of adder bits on one chain; wider adders use several.
+const CHAIN: usize = 40;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Node {
     Const,
     /// Combinational input: primary input, flip-flop output or RAM output
     Ci,
     And(Lit, Lit),
+    /// `a ^ b ^ c` and `majority(a, b, c)` on a dedicated carry chain. The
+    /// third operand is a constant or another `Carry`, never plain logic, and
+    /// a `Carry` is read only by the next position.
+    Sum(Lit, Lit, Lit),
+    Carry(Lit, Lit, Lit),
     /// Named wire placeholder, only present during elaboration
     Buf(Option<Lit>),
 }
@@ -20,11 +28,12 @@ pub enum Node {
 pub struct Aig {
     pub nodes: Vec<Node>,
     hash: HashMap<(Lit, Lit), u32>,
+    hard: HashMap<Node, u32>,
 }
 
 impl Aig {
     pub fn new() -> Self {
-        Aig { nodes: vec![Node::Const], hash: HashMap::new() }
+        Aig { nodes: vec![Node::Const], hash: HashMap::new(), hard: HashMap::new() }
     }
     pub fn push(&mut self, n: Node) -> Lit {
         self.nodes.push(n);
@@ -128,11 +137,66 @@ impl Aig {
         self.tree(v, Aig::xor, F)
     }
 
+    fn hard(&mut self, n: Node) -> Lit {
+        if let Some(&i) = self.hard.get(&n) {
+            return i << 1;
+        }
+        let l = self.push(n);
+        self.hard.insert(n, l >> 1);
+        l
+    }
+    pub fn carry(&mut self, a: Lit, b: Lit, c: Lit) -> Lit {
+        let (a, b) = (a.min(b), a.max(b));
+        if a == b ^ 1 {
+            return c;
+        }
+        if (a <= 1 && a == b) || (a <= 1 && a == c) {
+            return a;
+        }
+        self.hard(Node::Carry(a, b, c))
+    }
+    pub fn sum(&mut self, a: Lit, b: Lit, c: Lit) -> Lit {
+        let (a, b) = (a.min(b), a.max(b));
+        if c <= 1 && (a <= 1 || a >> 1 == b >> 1) {
+            return self.xor(a, b) ^ c;
+        }
+        self.hard(Node::Sum(a, b, c))
+    }
+    /// Operands of a node, whatever its kind.
+    pub fn kids(&self, n: u32) -> ([Lit; 3], usize) {
+        match self.nodes[n as usize] {
+            Node::And(a, b) => ([a, b, 0], 2),
+            Node::Sum(a, b, c) | Node::Carry(a, b, c) => ([a, b, c], 3),
+            Node::Buf(Some(a)) => ([a, 0, 0], 1),
+            _ => ([0; 3], 0),
+        }
+    }
+
     // ---- Word-level operators. Words are little-endian literal vectors. ----
 
-    /// Sum with carry in and carry out. Ripple for short words, Sklansky
-    /// parallel-prefix (logarithmic depth) for longer ones.
+    /// Sum with constant carry in, and carry out. Uses a carry chain unless
+    /// the word is so short that plain logic is as good.
     pub fn add(&mut self, a: &[Lit], b: &[Lit], cin: Lit) -> (Vec<Lit>, Lit) {
+        if a.len() < 5 {
+            return self.add_soft(a, b, cin);
+        }
+        debug_assert!(cin <= 1);
+        let (mut c, mut out) = (cin, vec![]);
+        for i in 0..a.len() {
+            if i > 0 && i % CHAIN == 0 && c > 1 {
+                // Leave the chain through logic and start another
+                let x = self.sum(F, F, c);
+                c = self.carry(x, x, F);
+            }
+            out.push(self.sum(a[i], b[i], c));
+            c = self.carry(a[i], b[i], c);
+        }
+        let end = if c > 1 { self.sum(F, F, c) } else { c };
+        (out, end)
+    }
+    /// The same in plain logic. Ripple for short words, Sklansky
+    /// parallel-prefix (logarithmic depth) for longer ones.
+    pub fn add_soft(&mut self, a: &[Lit], b: &[Lit], cin: Lit) -> (Vec<Lit>, Lit) {
         let n = a.len();
         let p: Vec<Lit> = (0..n).map(|i| self.xor(a[i], b[i])).collect();
         let g: Vec<Lit> = (0..n).map(|i| self.and(a[i], b[i])).collect();
@@ -182,6 +246,11 @@ impl Aig {
             // Flipping the sign bits maps signed order onto unsigned order
             *a.last_mut().unwrap() ^= 1;
             *b.last_mut().unwrap() ^= 1;
+        }
+        // Comparing with a constant collapses to a few gates in plain logic
+        if a.iter().all(|&l| l < 2) || b.iter().all(|&l| l < 2) {
+            let nb: Vec<Lit> = b.iter().map(|x| x ^ 1).collect();
+            return self.add_soft(&a, &nb, T).1 ^ 1;
         }
         self.sub(&a, &b).1 ^ 1
     }

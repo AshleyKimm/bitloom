@@ -18,7 +18,7 @@ pub fn clean(raw: Design, clocks: &mut [(Lit, bool, Pos)], name: NameOf) -> Res<
             break;
         }
     }
-    let mut d = balance(&d);
+    let mut d = balance(&soften(&d));
     d = rebuild(&d, name)?;
     d.clock = clock;
     Ok(d)
@@ -66,7 +66,7 @@ impl Copy<'_> {
                 stack.pop();
                 continue;
             }
-            let kids: [Option<Lit>; 2] = match self.old.nodes[i] {
+            let kids: [Option<Lit>; 3] = match self.old.nodes[i] {
                 Node::Const => {
                     self.map[i] = F;
                     continue;
@@ -80,8 +80,9 @@ impl Copy<'_> {
                     self.map[i] = F;
                     continue;
                 }
-                Node::Buf(Some(a)) => [Some(a), None],
-                Node::And(a, b) => [Some(a), Some(b)],
+                Node::Buf(Some(a)) => [Some(a), None, None],
+                Node::And(a, b) => [Some(a), Some(b), None],
+                Node::Sum(a, b, c) | Node::Carry(a, b, c) => [Some(a), Some(b), Some(c)],
             };
             let pending: Vec<u32> =
                 kids.iter().flatten().map(|l| l >> 1).filter(|&k| self.map[k as usize] == NONE).collect();
@@ -92,6 +93,14 @@ impl Copy<'_> {
                     Node::And(a, b) => {
                         let (a, b) = (m(a), m(b));
                         self.new.and(a, b)
+                    }
+                    Node::Sum(a, b, c) => {
+                        let (a, b, c) = (m(a), m(b), m(c));
+                        self.new.sum(a, b, c)
+                    }
+                    Node::Carry(a, b, c) => {
+                        let (a, b, c) = (m(a), m(b), m(c));
+                        self.new.carry(a, b, c)
                     }
                     _ => unreachable!(),
                 };
@@ -229,6 +238,75 @@ fn remap(d: &Design, aig: Aig, m: &[Lit]) -> Design {
     o
 }
 
+/// Shortest chains worth keeping, for two variable operands and for adding a
+/// constant. Measured on Pong and the RISC-V core over three seeds.
+const MIN_CHAIN: u32 = 8;
+const MIN_CHAIN_CONST: u32 = 12;
+
+/// Turns short carry chains back into plain logic. This has to wait until
+/// optimisation has trimmed them: Verilog computes `x + 1` in 32 bits.
+fn soften(d: &Design) -> Design {
+    let old = &d.aig;
+    let n = old.nodes.len();
+    // Longest run through each chain, stored at the chain's first carry
+    let (mut root, mut place, mut length) = (vec![0u32; n], vec![0u32; n], vec![0u32; n]);
+    let mut varies = vec![false; n];
+    let mut first: HashMap<(Lit, Lit, Lit), u32> = HashMap::new();
+    for i in 0..n {
+        let (Node::Sum(a, b, c) | Node::Carry(a, b, c)) = old.nodes[i] else { continue };
+        let (r, p) = if c > 1 {
+            (root[(c >> 1) as usize], place[(c >> 1) as usize] + 1)
+        } else {
+            (*first.entry((a, b, c)).or_insert(i as u32), 1)
+        };
+        (root[i], place[i]) = (r, p);
+        length[r as usize] = length[r as usize].max(p);
+        varies[r as usize] |= a > 1;
+    }
+    let mut g = Aig::new();
+    let mut m = vec![F; n];
+    for (i, node) in old.nodes.iter().enumerate() {
+        let f = |l: &Lit| m[(l >> 1) as usize] ^ (l & 1);
+        m[i] = match node {
+            Node::Ci => g.push(Node::Ci),
+            Node::And(a, b) => {
+                let (a, b) = (f(a), f(b));
+                g.and(a, b)
+            }
+            Node::Sum(a, b, c) | Node::Carry(a, b, c) => {
+                let (a, b, c) = (f(a), f(b), f(c));
+                let r = root[i] as usize;
+                let short = length[r] < if varies[r] { MIN_CHAIN } else { MIN_CHAIN_CONST };
+                match (matches!(node, Node::Sum(..)), short) {
+                    (true, false) => g.sum(a, b, c),
+                    (false, false) => g.carry(a, b, c),
+                    (true, true) => {
+                        let p = g.xor(a, b);
+                        g.xor(p, c)
+                    }
+                    (false, true) => {
+                        let (p, q) = (g.xor(a, b), g.and(a, b));
+                        let t = g.and(p, c);
+                        g.or(q, t)
+                    }
+                }
+            }
+            _ => F,
+        };
+    }
+    remap(d, g, &m)
+}
+
+/// Extends `level` to nodes just added. Carries are nearly free.
+fn grow(g: &Aig, level: &mut Vec<u32>) {
+    while level.len() < g.nodes.len() {
+        let n = level.len() as u32;
+        let (k, count) = g.kids(n);
+        let top = k[..count].iter().map(|l| level[(l >> 1) as usize]).max().unwrap_or(0);
+        level.push(top + !matches!(g.nodes[n as usize], Node::Carry(..)) as u32);
+    }
+}
+
 /// Rebuilds every multi-input AND as a tree that joins early signals first.
 fn balance(d: &Design) -> Design {
     let old = &d.aig;
@@ -238,11 +316,9 @@ fn balance(d: &Design) -> Design {
         refs[(l >> 1) as usize] += 1;
         inv[(l >> 1) as usize] |= l & 1 == 1;
     };
-    for n in &old.nodes {
-        if let Node::And(a, b) = n {
-            see(*a);
-            see(*b);
-        }
+    for n in 0..old.nodes.len() as u32 {
+        let (k, count) = old.kids(n);
+        k[..count].iter().for_each(|&l| see(l));
     }
     roots(d).into_iter().for_each(|l| {
         see(l);
@@ -276,13 +352,18 @@ fn balance(d: &Design) -> Design {
                     leaves.sort_by_key(|l| std::cmp::Reverse((level[(l >> 1) as usize], *l)));
                     let (x, y) = (leaves.pop().unwrap(), leaves.pop().unwrap());
                     let l = g.and(x, y);
-                    while level.len() < g.nodes.len() {
-                        let Node::And(p, q) = g.nodes[level.len()] else { unreachable!() };
-                        level.push(1 + level[(p >> 1) as usize].max(level[(q >> 1) as usize]));
-                    }
+                    grow(&g, &mut level);
                     leaves.push(l);
                 }
                 m[i] = leaves[0];
+            }
+            Node::Sum(a, b, c) | Node::Carry(a, b, c) => {
+                let f = |l: &Lit| m[(l >> 1) as usize] ^ (l & 1);
+                let (a, b, c) = (f(a), f(b), f(c));
+                let hard = matches!(n, Node::Carry(..));
+                let l = if hard { g.carry(a, b, c) } else { g.sum(a, b, c) };
+                grow(&g, &mut level);
+                m[i] = l;
             }
             _ => {}
         }

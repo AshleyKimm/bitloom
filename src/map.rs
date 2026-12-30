@@ -59,12 +59,28 @@ pub enum Src {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
-    /// LUT with optional flip-flop on its output
-    Logic { tt: u16, ff: bool, init: bool },
+    /// LUT with optional flip-flop on its output. With `carry` set, the LUT
+    /// computes "propagate" p, the cell's result is `p ^ cin`, and its carry
+    /// out is `p ? cin : ins[0]`.
+    Logic { tt: u16, ff: bool, init: bool, carry: Option<Carry> },
     /// Pins: raddr 0..8, waddr 8..16, wdata 16..32, we 32, re 33
     Ram { init: Vec<u16> },
     In,
     Out,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cin {
+    Chain,
+    Zero,
+    One,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Carry {
+    pub cin: Cin,
+    /// Inverts `ins[0]` on its way into the carry
+    pub invert: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -83,7 +99,40 @@ pub struct Netlist {
     pub driver: Vec<(u32, u8)>,
     /// Sinks (cell, input pin) of every net
     pub sinks: Vec<Vec<(u32, u8)>>,
+    /// Cells that must sit in consecutive sites, in carry order
+    pub chains: Vec<Vec<u32>>,
     pub depth: u32,
+}
+
+/// Required depth of each node, given the current cover.
+fn needs(g: &Aig, best: &[Cut], used: &[u32], roots: &[Lit], depth: u32) -> Vec<u32> {
+    let mut req = vec![u32::MAX; g.nodes.len()];
+    roots.iter().for_each(|l| req[(l >> 1) as usize] = depth);
+    for i in (0..g.nodes.len()).rev() {
+        let r = req[i].min(depth);
+        match g.nodes[i] {
+            Node::And(..) if used[i] > 0 => {
+                for &l in best[i].leaves() {
+                    req[l as usize] = req[l as usize].min(r.saturating_sub(1));
+                }
+            }
+            Node::Sum(a, b, c) | Node::Carry(a, b, c) => {
+                let r = r.saturating_sub(matches!(g.nodes[i], Node::Sum(..)) as u32);
+                for l in [a, b, c] {
+                    req[(l >> 1) as usize] = req[(l >> 1) as usize].min(r);
+                }
+            }
+            _ => {}
+        }
+    }
+    req
+}
+
+/// Depth of a carry-chain node.
+fn hard_depth(g: &Aig, best: &[Cut], i: usize) -> u32 {
+    let (k, n) = g.kids(i as u32);
+    let d = k[..n].iter().map(|l| best[(l >> 1) as usize].depth).max().unwrap_or(0);
+    d + matches!(g.nodes[i], Node::Sum(..)) as u32
 }
 
 pub fn map(d: &Design) -> Netlist {
@@ -91,13 +140,18 @@ pub fn map(d: &Design) -> Netlist {
     let n = g.nodes.len();
     let roots = roots(d);
     let mut refs = vec![0f32; n];
-    for x in &g.nodes {
-        if let Node::And(a, b) = x {
-            refs[(a >> 1) as usize] += 1.0;
-            refs[(b >> 1) as usize] += 1.0;
+    // Operands of chain cells are always needed, whatever the cover
+    let mut fixed = roots.clone();
+    for i in 0..n as u32 {
+        let (k, count) = g.kids(i);
+        if count == 3 {
+            fixed.extend(k);
+        }
+        if count == 2 {
+            k[..2].iter().for_each(|l| refs[(l >> 1) as usize] += 1.0);
         }
     }
-    roots.iter().for_each(|l| refs[(l >> 1) as usize] += 1.0);
+    fixed.iter().for_each(|l| refs[(l >> 1) as usize] += 1.0);
 
     let mut best = vec![Cut { n: 0, leaf: [0; K], depth: 0, area: 0.0 }; n];
     let mut required = vec![u32::MAX; n];
@@ -107,7 +161,11 @@ pub fn map(d: &Design) -> Netlist {
         for i in 0..n {
             let unit = |b: &Cut| Cut { n: 1, leaf: [i as u32, 0, 0, 0], depth: b.depth, area: b.area };
             let Node::And(a, b) = g.nodes[i] else {
-                let z = Cut { n: 0, leaf: [0; K], depth: 0, area: 0.0 };
+                let mut z = Cut { n: 0, leaf: [0; K], depth: 0, area: 0.0 };
+                if g.kids(i as u32).1 == 3 {
+                    z.depth = hard_depth(g, &best, i);
+                    best[i] = z;
+                }
                 sets.push(vec![if i == 0 { z } else { unit(&z) }]);
                 continue;
             };
@@ -153,19 +211,15 @@ pub fn map(d: &Design) -> Netlist {
             depth = roots.iter().map(|l| best[(l >> 1) as usize].depth).max().unwrap_or(0);
         }
         let mut used = vec![0u32; n];
-        required = vec![u32::MAX; n];
-        for l in &roots {
-            used[(l >> 1) as usize] += 1;
-            required[(l >> 1) as usize] = depth;
-        }
+        fixed.iter().for_each(|l| used[(l >> 1) as usize] += 1);
         for i in (0..n).rev() {
             if used[i] > 0 && matches!(g.nodes[i], Node::And(..)) {
                 for &l in best[i].leaves() {
                     used[l as usize] += 1;
-                    required[l as usize] = required[l as usize].min(required[i].saturating_sub(1));
                 }
             }
         }
+        required = needs(g, &best, &used, &roots, depth);
         for i in 0..n {
             refs[i] = if pass == 0 { (refs[i] + 2.0 * used[i] as f32) / 3.0 } else { used[i] as f32 };
         }
@@ -221,6 +275,9 @@ fn exact_area(
     }
     for i in 0..g.nodes.len() {
         if !matches!(g.nodes[i], Node::And(..)) {
+            if g.kids(i as u32).1 == 3 {
+                best[i].depth = hard_depth(g, best, i);
+            }
             continue;
         }
         let at = |c: &Cut, best: &[Cut]| 1 + c.leaves().iter().map(|&l| best[l as usize].depth).max().unwrap_or(0);
@@ -251,17 +308,7 @@ fn exact_area(
         best[i] = c;
     }
     // Leaves gained by a cut need fresh required times
-    required.fill(u32::MAX);
-    for l in roots {
-        required[(l >> 1) as usize] = depth;
-    }
-    for i in (0..g.nodes.len()).rev() {
-        if used[i] > 0 && matches!(g.nodes[i], Node::And(..)) {
-            for &l in best[i].leaves() {
-                required[l as usize] = required[l as usize].min(required[i].saturating_sub(1));
-            }
-        }
-    }
+    required.copy_from_slice(&needs(g, best, used, roots, depth));
 }
 
 /// Truth table of `root` in terms of the cut's leaves.
@@ -319,7 +366,7 @@ impl Builder<'_> {
             (0, _) => Src::Zero,
             (0xffff, _) => Src::One,
             (0xaaaa, [s]) => *s,
-            _ => Src::Net(self.cell(format!("lut{l}"), Kind::Logic { tt, ff: false, init: false }, ins)),
+            _ => Src::Net(self.cell(format!("lut{l}"), Kind::Logic { tt, ff: false, init: false, carry: None }, ins)),
         };
         self.net.insert(l, s);
         s
@@ -335,16 +382,33 @@ impl Builder<'_> {
             return (0xaaaa ^ flip, vec![self.src(n << 1)]);
         }
         let cut = self.best[n as usize];
-        let mut tt = truth(self.g, n, cut.leaves()) ^ flip;
-        let mut ins = vec![];
-        for (i, &x) in cut.leaves().iter().enumerate() {
+        let tt = truth(self.g, n, cut.leaves()) ^ flip;
+        self.wire_up(tt, cut.leaves(), 0)
+    }
+    /// Turns a function of graph nodes into LUT contents and nets, dropping
+    /// constant, repeated and unused inputs. The first `keep` inputs stay.
+    fn wire_up(&mut self, mut tt: u16, leaves: &[u32], keep: usize) -> (u16, Vec<Src>) {
+        let mut ins: Vec<(usize, Src)> = vec![];
+        for (i, &x) in leaves.iter().enumerate() {
             let used = cofactor(tt, i, false) != cofactor(tt, i, true);
-            match if used { self.src(x << 1) } else { Src::Zero } {
-                Src::Net(n) => ins.push((i, Src::Net(n))),
-                s => tt = cofactor(tt, i, s == Src::One),
+            let s = if used || i < keep { self.src(x << 1) } else { Src::Zero };
+            if i >= keep {
+                if let Some(&(j, _)) = ins.iter().find(|p| p.1 == s) {
+                    tt = same(tt, i, j);
+                    continue;
+                }
+            }
+            match s {
+                Src::Net(_) => ins.push((i, s)),
+                _ => {
+                    tt = cofactor(tt, i, s == Src::One);
+                    if i < keep {
+                        ins.push((i, s));
+                    }
+                }
             }
         }
-        ins.retain(|&(i, _)| cofactor(tt, i, false) != cofactor(tt, i, true));
+        ins.retain(|&(i, _)| i < keep || cofactor(tt, i, false) != cofactor(tt, i, true));
         // Move the surviving inputs down to pins 0, 1, ...
         let mut t = 0;
         for idx in 0..16usize {
@@ -353,6 +417,51 @@ impl Builder<'_> {
         }
         (t, ins.into_iter().map(|x| x.1).collect())
     }
+
+    /// Propagate LUT for adding `a` and `b`: contents, inputs, and whether the
+    /// first input is inverted. One operand must be an input as it stands;
+    /// the other may be a function that shares the LUT.
+    fn propagate(&mut self, a: Lit, b: Lit) -> (u16, Vec<Src>, bool) {
+        let pol = |l: Lit| if l & 1 == 1 { 0xffffu16 } else { 0 };
+        if a <= 1 {
+            // Smaller literals sort first, so only `a` can be the constant
+            if b <= 1 {
+                return (pol(a ^ b), vec![if a == T { Src::One } else { Src::Zero }], false);
+            }
+            let (tt, ins) = self.wire_up(0xaaaa ^ pol(a ^ b), &[b >> 1], 1);
+            return (tt, ins, b & 1 == 1);
+        }
+        let mut pick = (a, vec![a >> 1, b >> 1]);
+        for (g, f) in [(a, b), (b, a)] {
+            if !matches!(self.g.nodes[(f >> 1) as usize], Node::And(..)) {
+                continue;
+            }
+            let mut leaves = vec![g >> 1];
+            let cut = self.best[(f >> 1) as usize];
+            leaves.extend(cut.leaves().iter().filter(|&&l| l != g >> 1));
+            if leaves.len() <= K {
+                pick = (g, leaves);
+                break;
+            }
+        }
+        let (g, leaves) = pick;
+        let other = if g == a { b } else { a };
+        let tt = if other >> 1 == g >> 1 {
+            pol(other ^ g)
+        } else {
+            0xaaaa ^ pol(g) ^ truth(self.g, other >> 1, &leaves) ^ pol(other)
+        };
+        let (tt, ins) = self.wire_up(tt, &leaves, 1);
+        (tt, ins, g & 1 == 1)
+    }
+}
+
+/// `tt` when input `i` always equals input `j`.
+fn same(tt: u16, i: usize, j: usize) -> u16 {
+    (0..16).fold(0, |a, idx| {
+        let old = idx & !(1 << i) | (idx >> j & 1) << i;
+        a | (tt >> old & 1) << idx
+    })
 }
 
 /// `tt` with input `i` fixed.
@@ -360,6 +469,53 @@ fn cofactor(tt: u16, i: usize, one: bool) -> u16 {
     let m = [0xaaaau16, 0xcccc, 0xf0f0, 0xff00][i];
     let s = 1 << i;
     if one { (tt & m) | (tt & m) >> s } else { (tt & !m) | (tt & !m) << s }
+}
+
+#[derive(Clone, Copy)]
+struct Position {
+    at: (Lit, Lit, Lit),
+    sum: Option<Lit>,
+}
+
+/// Groups chain nodes into runs. A carry read by two different successors is
+/// computed twice, since a cell's carry only reaches its neighbour.
+fn plan_chains(g: &Aig) -> Vec<Vec<Position>> {
+    let mut index: HashMap<(Lit, Lit, Lit), usize> = HashMap::new();
+    let mut all: Vec<(Position, Option<usize>, bool)> = vec![];
+    let mut maker: HashMap<Lit, usize> = HashMap::new();
+    for (i, n) in g.nodes.iter().enumerate() {
+        let (at, sum) = match *n {
+            Node::Sum(a, b, c) => ((a, b, c), true),
+            Node::Carry(a, b, c) => ((a, b, c), false),
+            _ => continue,
+        };
+        let k = *index.entry(at).or_insert_with(|| {
+            let before = maker.get(&at.2).copied();
+            assert!(at.2 <= 1 || before.is_some(), "carry input comes from a chain");
+            if let Some(p) = before {
+                all[p].2 = true;
+            }
+            all.push((Position { at, sum: None }, before, false));
+            all.len() - 1
+        });
+        if sum {
+            all[k].0.sum = Some((i as Lit) << 1);
+        } else {
+            maker.insert((i as Lit) << 1, k);
+        }
+    }
+    let mut out = vec![];
+    for last in (0..all.len()).filter(|&i| !all[i].2).collect::<Vec<_>>() {
+        let (mut run, mut at) = (vec![], Some(last));
+        while let Some(i) = at {
+            // The first run to visit a position provides its sum
+            run.push(Position { sum: all[i].0.sum.take(), ..all[i].0 });
+            at = all[i].1;
+        }
+        run.reverse();
+        out.push(run);
+    }
+    out
 }
 
 fn build(d: &Design, best: &[Cut], depth: u32) -> Netlist {
@@ -380,8 +536,48 @@ fn build(d: &Design, best: &[Cut], depth: u32) -> Netlist {
     let mut ffs = vec![];
     for f in &d.ffs {
         ffs.push(b.nl.cells.len());
-        let n = b.cell(f.name.clone(), Kind::Logic { tt: 0, ff: true, init: f.init }, vec![]);
+        let n = b.cell(f.name.clone(), Kind::Logic { tt: 0, ff: true, init: f.init, carry: None }, vec![]);
         b.net.insert(f.q, Src::Net(n));
+    }
+    let chains = plan_chains(&d.aig);
+    let mut reads = vec![0u32; d.aig.nodes.len()];
+    for i in 0..reads.len() as u32 {
+        let (k, n) = d.aig.kids(i);
+        k[..n].iter().for_each(|l| reads[(l >> 1) as usize] += 1);
+    }
+    roots(d).iter().for_each(|l| reads[(l >> 1) as usize] += 1);
+    let owner: HashMap<Lit, usize> = d.ffs.iter().enumerate().map(|(i, f)| (f.d, ffs[i])).collect();
+    let mut in_chain = vec![];
+    let mut chain_ffs = std::collections::HashSet::new();
+    for chain in &chains {
+        let mut cells = vec![];
+        for (k, p) in chain.iter().enumerate() {
+            let cin = match p.at.2 {
+                F => Cin::Zero,
+                T => Cin::One,
+                _ => Cin::Chain,
+            };
+            debug_assert_eq!(cin == Cin::Chain, k > 0);
+            let c = match (p.sum, p.sum.and_then(|s| owner.get(&s))) {
+                // The register of a sum bit used nowhere else joins its cell
+                (Some(s), Some(&c)) if reads[(s >> 1) as usize] == 1 => {
+                    chain_ffs.insert(c);
+                    c
+                }
+                (sum, _) => {
+                    let c = b.nl.cells.len();
+                    let kind = Kind::Logic { tt: 0, ff: false, init: false, carry: None };
+                    let n = b.cell(format!("carry{c}"), kind, vec![]);
+                    if let Some(s) = sum {
+                        b.net.insert(s, Src::Net(n));
+                    }
+                    c
+                }
+            };
+            cells.push(c as u32);
+            in_chain.push((c, *p, cin));
+        }
+        b.nl.chains.push(cells);
     }
     let mut rams = vec![];
     for r in &d.rams {
@@ -391,9 +587,17 @@ fn build(d: &Design, best: &[Cut], depth: u32) -> Netlist {
             b.net.insert(q, Src::Net(n + i as u32));
         });
     }
-    for (f, &c) in d.ffs.iter().zip(&ffs) {
+    for (c, p, cin) in in_chain {
+        let (t, ins, invert) = b.propagate(p.at.0, p.at.1);
+        if let Kind::Logic { tt, carry, .. } = &mut b.nl.cells[c].kind {
+            *tt = t;
+            *carry = Some(Carry { cin, invert });
+        }
+        b.nl.cells[c].ins = ins;
+    }
+    for (f, &c) in d.ffs.iter().zip(&ffs).filter(|x| !chain_ffs.contains(x.1)) {
         let (tt, ins) = b.func(f.d);
-        b.nl.cells[c].kind = Kind::Logic { tt, ff: true, init: f.init };
+        b.nl.cells[c].kind = Kind::Logic { tt, ff: true, init: f.init, carry: None };
         b.nl.cells[c].ins = ins;
     }
     for (r, &c) in d.rams.iter().zip(&rams) {

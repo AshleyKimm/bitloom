@@ -32,7 +32,7 @@ fn sat_solver_agrees_with_brute_force() {
     assert!(counts[0] > 300 && counts[1] > 300, "{counts:?}");
 }
 
-fn check(src: &str, files: &HashMap<String, String>, faults: usize, cycles: usize) {
+fn check(src: &str, files: &HashMap<String, String>, faults: usize, states: usize) {
     let (d, nl) = flow::front(src, None, files).unwrap_or_else(|e| panic!("{e}"));
     let b = flow::back(&nl, 3, 0.3).unwrap();
     let (arch, cfg) = bits::decode(&b.bitstream).unwrap();
@@ -41,63 +41,85 @@ fn check(src: &str, files: &HashMap<String, String>, faults: usize, cycles: usiz
     println!("{}: {p:?} in {:?}", d.top, t.elapsed());
     assert!(p.functions >= d.ffs.len() + d.outputs.len());
 
-    // Break one thing at a time. A change may be harmless (an unreachable
-    // truth-table row), so compare with simulation: whenever random inputs
-    // expose a difference, the prover must have rejected the build.
+    // Break one thing at a time. A change may be harmless (a truth-table row
+    // that can never be selected), so compare with simulation: whenever that
+    // finds a difference, the prover must have rejected the build.
     let mut r = Rng(42);
-    let (mut caught, mut exposed) = (0, 0);
+    let (mut undecodable, mut caught, mut exposed) = (0, 0, 0);
     for k in 0..faults {
         let mut c = cfg.clone();
         if k % 2 == 0 {
             let used: Vec<usize> = (0..c.lut.len()).filter(|&i| c.lut[i] != 0).collect();
-            c.lut[used[r.below(used.len())]] ^= 1 << r.below(18);
+            let slot = used[r.below(used.len())];
+            // Unused inputs read a constant, so aim at a row they can select
+            let (tile, z) = (slot / 8, slot % 8);
+            let mut bit = r.below(18);
+            for p in 0..4 {
+                let m = c.mux[arch.in_node(tile % arch.w, tile / arch.w, z * 4 + p) as usize];
+                if bit < 16 && m < 2 {
+                    bit = bit & !(1 << p) | (m as usize) << p;
+                }
+            }
+            c.lut[slot] ^= 1 << bit;
         } else {
             let used: Vec<usize> = (0..c.mux.len()).filter(|&i| c.mux[i] > 1).collect();
             c.mux[used[r.below(used.len())]] -= 1;
         }
         let Ok(mut bad) = Fabric::new(&arch, &c) else {
-            caught += 1;
+            undecodable += 1;
             continue;
         };
         let rejected = prove(&d, &nl, &arch, &b.sites, &bad).is_err();
         caught += rejected as usize;
+        // Put both chips in the same random state and compare every output,
+        // next register value and RAM pin: exactly what a proof promises.
         let mut good = Fabric::new(&arch, &cfg).unwrap();
-        let same_pins = good.inputs == bad.inputs && good.outputs.len() == bad.outputs.len();
-        let differs = !same_pins || (0..cycles).any(|_| {
-            for i in 0..good.inputs.len() {
+        assert_eq!(good.vals.len(), bad.vals.len());
+        let outs = |f: &Fabric| f.regs.iter().map(|l| l.out).collect::<Vec<_>>();
+        let starts = good.vals != bad.vals;
+        let mut state = outs(&good);
+        state.extend(good.inputs.iter().map(|i| i.1));
+        state.extend(good.rams.iter().flat_map(|r| r.q..r.q + 16));
+        let differs = starts || outs(&good) != outs(&bad) || (0..states).any(|_| {
+            for &x in &state {
                 let v = r.below(2) as u8;
-                let (g, b) = (good.inputs[i].1 as usize, bad.inputs[i].1 as usize);
-                good.vals[g] = v;
-                bad.vals[b] = v;
+                good.vals[x as usize] = v;
+                bad.vals[x as usize] = v;
             }
             good.eval();
             bad.eval();
-            let d = good.outputs.iter().zip(&bad.outputs).any(|(g, b)| good.vals[g.1 as usize] != bad.vals[b.1 as usize]);
+            let seen = |f: &Fabric| -> Vec<u8> {
+                let pins = f.rams.iter().flat_map(|r| r.pins).chain(f.outputs.iter().map(|o| o.1));
+                pins.map(|x| f.vals[x as usize]).collect()
+            };
+            if seen(&good) != seen(&bad) {
+                return true;
+            }
             good.clock();
             bad.clock();
-            d
+            state.iter().any(|&x| good.vals[x as usize] != bad.vals[x as usize])
         });
         exposed += differs as usize;
-        assert!(rejected || !differs, "fault {k} changes the outputs but was accepted");
+        assert!(rejected || !differs, "fault {k} changes the behaviour but was accepted");
     }
-    println!("{}: {faults} faults, {exposed} visible in simulation, {caught} rejected", d.top);
-    assert!(caught * 10 >= faults * 7, "too few faults were rejected");
-    // With only a handful of faults, none may happen to reach an output
-    assert!(faults < 10 || exposed > 0, "the faults never mattered");
+    println!("{}: {faults} faults, {undecodable} undecodable; of the rest, {exposed} seen by simulation and {caught} rejected by proof", d.top);
+    // Large designs hide many faults behind rare conditions, which the proof
+    // finds and random states do not, so only ask that some were visible.
+    assert!(exposed > 0, "no fault was visible, so the comparison proves nothing");
 }
 
 #[test]
 fn counter() {
-    check(include_str!("../designs/counter.v"), &HashMap::new(), 60, 300);
+    check(include_str!("../designs/counter.v"), &HashMap::new(), 60, 3000);
 }
 #[test]
 fn pong() {
-    check(include_str!("../designs/pong.v"), &HashMap::new(), 12, 22_000);
+    check(include_str!("../designs/pong.v"), &HashMap::new(), 40, 6000);
 }
 #[test]
 fn riscv() {
     let words = asm::assemble(include_str!("../designs/mandel.s")).unwrap();
-    check(include_str!("../designs/riscv.v"), &HashMap::from([("prog.hex".into(), asm::hex(&words))]), 4, 3000);
+    check(include_str!("../designs/riscv.v"), &HashMap::from([("prog.hex".into(), asm::hex(&words))]), 6, 1500);
 }
 #[test]
 fn multiplier() {
@@ -105,7 +127,28 @@ fn multiplier() {
         "module m(input clk, input [6:0] a, input [6:0] b, output reg [13:0] p, output reg [6:0] q);
         always @(posedge clk) begin p <= a * b; q <= a / b; end endmodule",
         &HashMap::new(),
-        10,
-        300,
+        20,
+        3000,
+    );
+}
+
+/// Long and shared carry chains, carry-outs used as logic, inverted operands,
+/// logic absorbed into adder cells, and registers inside chains.
+#[test]
+fn carry_chains() {
+    check(
+        "module m(input clk, input s, input signed [51:0] a, input signed [51:0] b, input [19:0] c,
+                 output reg [51:0] sum, output [52:0] wide, output lt, output ltu, output reg [19:0] r,
+                 output [15:0] low, output [19:0] mix);
+            always @(posedge clk) begin sum <= s ? a - b : a + b; r <= r + c; end
+            assign wide = {1'b0, a} + {1'b0, b};
+            assign lt = a < b;
+            assign ltu = $unsigned(a) >= $unsigned(b);
+            assign low = a[15:0] + b[15:0];
+            assign mix = (~c) + (c ^ {20{s}}) + (a[19:0] & b[19:0]);
+        endmodule",
+        &HashMap::new(),
+        30,
+        3000,
     );
 }

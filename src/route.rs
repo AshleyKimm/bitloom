@@ -59,6 +59,9 @@ pub fn targets(arch: &Arch, nl: &Netlist, sites: &[Site], cell: u32, pin: u8) ->
     let s = sites[cell as usize];
     let at = |k: usize| arch.in_node(s.x as usize, s.y as usize, k);
     match nl.cells[cell as usize].kind {
+        // The first input of a carry cell also feeds its carry, so it is fixed
+        Kind::Logic { carry: Some(_), .. } if pin == 0 => (at(s.z as usize * 4), 1),
+        Kind::Logic { carry: Some(_), .. } => (at(s.z as usize * 4 + 1), 3),
         Kind::Logic { .. } => (at(s.z as usize * 4), 4),
         Kind::Ram { .. } => (at(pin as usize), 1),
         _ => (at(s.z as usize), 1),

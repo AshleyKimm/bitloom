@@ -29,8 +29,11 @@ impl<'a> Golden<'a> {
     }
     pub fn eval(&mut self) {
         for (i, n) in self.d.aig.nodes.iter().enumerate() {
-            if let Node::And(a, b) = n {
-                self.v[i] = self.get(*a) & self.get(*b);
+            match n {
+                Node::And(a, b) => self.v[i] = self.get(*a) & self.get(*b),
+                Node::Sum(a, b, c) => self.v[i] = self.get(*a) ^ self.get(*b) ^ self.get(*c),
+                Node::Carry(a, b, c) => self.v[i] = (self.get(*a) + self.get(*b) + self.get(*c)) >> 1,
+                _ => {}
             }
         }
     }

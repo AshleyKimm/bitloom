@@ -268,14 +268,18 @@ pub fn prove(d: &Design, nl: &Netlist, arch: &Arch, sites: &[Site], fabric: &Fab
     }
 
     // Build both sides into one graph. Equal logic merges as it is added.
-    for (i, n) in d.aig.nodes.iter().enumerate() {
-        if let Node::And(a, b) = n {
-            let f = |l: &Lit| left[(l >> 1) as usize];
-            // An unpaired input can only feed logic that no goal depends on
-            if f(a) != u32::MAX && f(b) != u32::MAX {
-                left[i] = s.and(f(a) ^ (a & 1), f(b) ^ (b & 1));
-            }
+    for i in 0..d.aig.nodes.len() {
+        let (k, n) = d.aig.kids(i as u32);
+        // An unpaired input can only feed logic that no goal depends on
+        if n == 0 || k[..n].iter().any(|l| left[(l >> 1) as usize] == u32::MAX) {
+            continue;
         }
+        let [a, b, c] = k.map(|l| left[(l >> 1) as usize] ^ (l & 1));
+        left[i] = match d.aig.nodes[i] {
+            Node::Sum(..) => s.lut(0x9696, &[a, b, c, F], 4),
+            Node::Carry(..) => s.lut(0xe8e8, &[a, b, c, F], 4),
+            _ => s.and(a, b),
+        };
     }
     let of = |right: &[Lit], x: Sig| match right[x as usize] {
         u32::MAX => Err("the chip reads a signal that nothing drives".to_string()),

@@ -222,7 +222,10 @@ pub fn elaborate(mods: &[Module], opt: &Options) -> Res<Design> {
     })?;
     if let Some(c) = &d.clock {
         let l = d.inputs.iter().find(|p| &p.name == c).unwrap().bits[0];
-        let used = d.aig.nodes.iter().any(|n| matches!(n, Node::And(a, b) if a & !1 == l || b & !1 == l));
+        let used = (0..d.aig.nodes.len() as u32).any(|n| {
+            let (k, count) = d.aig.kids(n);
+            k[..count].iter().any(|x| x & !1 == l)
+        });
         if used || crate::opt::roots(&d).iter().any(|r| r & !1 == l) {
             return err(top.pos, format!("clock '{c}' is also used as data, which the clock network cannot do"));
         }
