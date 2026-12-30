@@ -1,0 +1,38 @@
+[package]
+name = "bitloom"
+version = "0.1.0"
+edition = "2021"
+description = "A from-scratch Verilog-to-bitstream FPGA toolchain that runs in the browser"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "bitloom-cli"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+
+# Quick optimised build for local checks: cargo build --profile fast
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
+[profile.dev]
+opt-level = 2
+debug = 0
+incremental = false
+
+[profile.test]
+opt-level = 2
+debug = 0
+incremental = false
