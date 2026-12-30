@@ -78,10 +78,10 @@ fn helpful_errors() {
     fails(&m("assign w = ~w;"), "depends on itself");
     fails(&m("assign w = nope;"), "not declared");
     fails(&m("assign w = a; assign w = clk;"), "more than one driver");
-    fails(&m("assign w = clk & a;"), "used as data");
+    fails(&m("always @(posedge clk) q <= a; assign w = clk & a;"), "used as data");
     fails(&m("always @(posedge clk or posedge a) q <= 1;"), "asynchronous");
     fails(&m("always @(posedge w) q <= 1; assign w = a & v[0];"), "clocks must come");
-    fails(&m("always @(posedge clk) begin q <= 1"), "no matching 'end'");
+    fails(&m("always @(posedge clk) begin q <= 1;"), "no matching 'end'");
     fails("module m(input a); m x(.a(a)); endmodule", "top module");
 }
 #[test]

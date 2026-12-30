@@ -289,7 +289,7 @@ struct Builder<'a> {
     g: &'a Aig,
     best: &'a [Cut],
     nl: Netlist,
-    net: HashMap<Lit, u32>,
+    net: HashMap<Lit, Src>,
 }
 
 impl Builder<'_> {
@@ -311,15 +311,20 @@ impl Builder<'_> {
             T => return Src::One,
             _ => {}
         }
-        if let Some(&n) = self.net.get(&l) {
-            return Src::Net(n);
+        if let Some(&s) = self.net.get(&l) {
+            return s;
         }
         let (tt, ins) = self.func(l);
-        let n = self.cell(format!("lut{l}"), Kind::Logic { tt, ff: false, init: false }, ins);
-        self.net.insert(l, n);
-        Src::Net(n)
+        let s = match (tt, &ins[..]) {
+            (0, _) => Src::Zero,
+            (0xffff, _) => Src::One,
+            (0xaaaa, [s]) => *s,
+            _ => Src::Net(self.cell(format!("lut{l}"), Kind::Logic { tt, ff: false, init: false }, ins)),
+        };
+        self.net.insert(l, s);
+        s
     }
-    /// LUT function and inputs computing `l`.
+    /// LUT function and inputs computing `l`, without constant or unused inputs.
     fn func(&mut self, l: Lit) -> (u16, Vec<Src>) {
         let n = l >> 1;
         let flip = if l & 1 == 1 { 0xffff } else { 0 };
@@ -330,9 +335,31 @@ impl Builder<'_> {
             return (0xaaaa ^ flip, vec![self.src(n << 1)]);
         }
         let cut = self.best[n as usize];
-        let tt = truth(self.g, n, cut.leaves()) ^ flip;
-        (tt, cut.leaves().iter().map(|&x| self.src(x << 1)).collect())
+        let mut tt = truth(self.g, n, cut.leaves()) ^ flip;
+        let mut ins = vec![];
+        for (i, &x) in cut.leaves().iter().enumerate() {
+            let used = cofactor(tt, i, false) != cofactor(tt, i, true);
+            match if used { self.src(x << 1) } else { Src::Zero } {
+                Src::Net(n) => ins.push((i, Src::Net(n))),
+                s => tt = cofactor(tt, i, s == Src::One),
+            }
+        }
+        ins.retain(|&(i, _)| cofactor(tt, i, false) != cofactor(tt, i, true));
+        // Move the surviving inputs down to pins 0, 1, ...
+        let mut t = 0;
+        for idx in 0..16usize {
+            let old = ins.iter().enumerate().fold(0, |a, (new, (i, _))| a | (idx >> new & 1) << i);
+            t |= (tt >> old & 1) << idx;
+        }
+        (t, ins.into_iter().map(|x| x.1).collect())
     }
+}
+
+/// `tt` with input `i` fixed.
+fn cofactor(tt: u16, i: usize, one: bool) -> u16 {
+    let m = [0xaaaau16, 0xcccc, 0xf0f0, 0xff00][i];
+    let s = 1 << i;
+    if one { (tt & m) | (tt & m) >> s } else { (tt & !m) | (tt & !m) << s }
 }
 
 fn build(d: &Design, best: &[Cut], depth: u32) -> Netlist {
@@ -346,7 +373,7 @@ fn build(d: &Design, best: &[Cut], depth: u32) -> Netlist {
         }
         for (i, &l) in p.bits.iter().enumerate() {
             let n = b.cell(bit(p, i), Kind::In, vec![]);
-            b.net.insert(l, n);
+            b.net.insert(l, Src::Net(n));
         }
     }
     // Sequential cells first so that feedback finds their output nets
@@ -354,14 +381,14 @@ fn build(d: &Design, best: &[Cut], depth: u32) -> Netlist {
     for f in &d.ffs {
         ffs.push(b.nl.cells.len());
         let n = b.cell(f.name.clone(), Kind::Logic { tt: 0, ff: true, init: f.init }, vec![]);
-        b.net.insert(f.q, n);
+        b.net.insert(f.q, Src::Net(n));
     }
     let mut rams = vec![];
     for r in &d.rams {
         rams.push(b.nl.cells.len());
         let n = b.cell(r.name.clone(), Kind::Ram { init: r.init.clone() }, vec![]);
         r.q.iter().enumerate().for_each(|(i, &q)| {
-            b.net.insert(q, n + i as u32);
+            b.net.insert(q, Src::Net(n + i as u32));
         });
     }
     for (f, &c) in d.ffs.iter().zip(&ffs) {

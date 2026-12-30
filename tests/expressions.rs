@@ -195,7 +195,7 @@ fn div_by_zero(x: &X, w: u32, s: bool, env: &[u128; 5]) -> bool {
 }
 
 fn fuzz(seed: u64) {
-    let mut r = Rng(seed * 0x9E3779B97F4A7C15 + 5);
+    let mut r = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 5);
     let mut checks = 0;
     for _ in 0..20 {
         let mut list = vec![];

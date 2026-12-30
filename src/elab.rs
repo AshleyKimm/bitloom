@@ -677,6 +677,7 @@ impl<'a> E<'a> {
             }
             St::Case(kind, sel, arms, def) => {
                 let (mut w, mut sg) = self.width(sel, s)?;
+                let own = w;
                 for (ls, _) in arms {
                     for l in ls {
                         let (a, b) = self.width(l, s)?;
@@ -695,7 +696,9 @@ impl<'a> E<'a> {
                             _ => 0,
                         };
                         let k = self.eval(l, w, sg, s, &c.env)?;
-                        if dc == 0 && k.iter().all(|&l| l < 2) {
+                        let sign = if sg && own > 0 { k[own - 1] } else { F };
+                        let fits = k[own..].iter().all(|&l| l == sign);
+                        if dc == 0 && fits && k.iter().all(|&l| l < 2) {
                             covered.insert(k.clone());
                         }
                         let keep = |i: &usize| *i >= 128 || dc >> i & 1 == 0;
@@ -707,7 +710,7 @@ impl<'a> E<'a> {
                 }
                 // When every value is listed the last arm acts as the default,
                 // so a complete case never infers a latch.
-                if def.is_none() && w < 16 && covered.len() == 1 << w {
+                if def.is_none() && own < 16 && covered.len() == 1 << own {
                     if let Some(l) = conds.last_mut() {
                         *l = T;
                     }
@@ -865,13 +868,14 @@ impl<'a> E<'a> {
                                 mask[k as usize] = true;
                             }
                         }
-                        Lo::Var(a) => {
+                        Lo::Var(a, below) => {
                             for k in 0..w {
-                                for i in 0..n.min(k + 1) {
-                                    let at = constant((k - i) as u128, a.len());
-                                    if a.len() < 64 && (k - i) >> a.len() != 0 {
+                                for i in 0..n.min(k + below + 1) {
+                                    let at = k + below - i;
+                                    if a.len() < 64 && at >> a.len() != 0 {
                                         continue;
                                     }
+                                    let at = constant(at as u128, a.len());
                                     let hit = self.g.eq(&a, &at);
                                     new[k] = self.g.mux(hit, v[i], new[k]);
                                 }
@@ -971,8 +975,10 @@ impl<'a> E<'a> {
             _ => return err(e.pos, "bad select"),
         };
         let (iw, sg) = self.width(idx, s)?;
-        let iw = if lsb != 0 || !up || !down || sg { iw.max(16) + 1 } else { iw };
+        // The index is self-determined; only its result is extended
         let mut v = self.eval(idx, iw, sg, s, env)?;
+        let iw = if lsb != 0 || !up || !down || sg { iw.max(16) + 1 } else { iw };
+        v = sx(&v, iw, sg);
         if !down {
             let k = constant(lsb as i128 as u128, iw);
             v = self.g.sub(&k, &v).0;
@@ -989,7 +995,12 @@ impl<'a> E<'a> {
             let signed = iw > 16 && (lsb != 0 || !up || !down || sg);
             return Ok((Lo::Const(word_const(&v, signed) as i64), w));
         }
-        Ok((Lo::Var(v), w))
+        // A slice may start below bit 0 and still overlap the vector, so
+        // offset the index to keep it non-negative in that case.
+        let below = if lsb != 0 || !up || !down || sg { w - 1 } else { 0 };
+        let k = constant(below as u128, v.len());
+        let v = if below > 0 { self.g.add(&v, &k, F).0 } else { v };
+        Ok((Lo::Var(v, below), w))
     }
 
     fn slice_width(&mut self, w: &Expr, s: &Scope) -> Res<usize> {
@@ -1265,8 +1276,11 @@ impl<'a> E<'a> {
                     Lo::Const(lo) => (0..w as i64)
                         .map(|i| usize::try_from(lo + i).ok().and_then(|k| v.get(k).copied()).unwrap_or(F))
                         .collect(),
-                    Lo::Var(a) => {
-                        let mut r = self.g.shift(&v, &a, false, F);
+                    Lo::Var(a, below) => {
+                        let mut padded = vec![F; below];
+                        padded.extend(v);
+                        padded.resize(padded.len().max(w), F);
+                        let mut r = self.g.shift(&padded, &a, false, F);
                         r.resize(w, F);
                         r
                     }
@@ -1465,7 +1479,8 @@ impl<'a> E<'a> {
 
 enum Lo {
     Const(i64),
-    Var(Word),
+    /// Bit position plus a constant offset
+    Var(Word, usize),
 }
 
 fn word_const(v: &[Lit], signed: bool) -> i128 {
