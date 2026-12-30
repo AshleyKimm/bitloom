@@ -61,6 +61,12 @@ const tests = {
     await t.until(ready('pins')); await t.js(`document.querySelector('[data-toggle=up]').click()`); await sleep(1200);
     t.check(+(await t.js(`document.querySelector('#stage dt span').textContent`)) >= 0, 'counter shows its value');
     await t.shot('counter');
+    await t.js('record.click()'); await t.until('bitloom.state().wave');
+    const wave = Object.fromEntries(await t.js('bitloom.state().wave'));
+    t.check(wave.count.length === 256 && wave.count.every((v, i) => !i || v === wave.count[i - 1] + 1), 'recorded counter rises by one each clock');
+    t.check((await t.js('bitloom.state().vcd')).includes('$var wire 16 '), 'VCD declares the 16-bit bus');
+    t.check(!(await t.js(`document.getElementById('names').textContent`)).includes('*'), 'complete buses are not marked as partial');
+    await t.js('waves.scrollIntoView()'); await sleep(200); await t.shot('waves');
     await t.js(`code.value = code.value.replace('count + 1', 'cuont + 1'); code.oninput(); document.getElementById('build').click()`);
     await t.until("!document.getElementById('problem').hidden");
     console.log('edit: page says', await t.js("document.getElementById('problem').textContent"));

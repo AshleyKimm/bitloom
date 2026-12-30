@@ -59,12 +59,23 @@
   <li><b>Run</b><span id="s4"></span></li>
 </ol>
 
+<section id="waves" aria-label="Waveforms">
+  <div class="bar">
+    <h2>Waveforms</h2>
+    <button id="record" disabled>Record 256 clocks</button>
+    <button id="vcd" disabled>Copy as VCD</button>
+    <label>Find a signal <input id="find" type="search" autocomplete="off"></label>
+  </div>
+  <p id="wavenote">Record to see every register, input and output, clock by clock.</p>
+  <div id="scope" hidden><ul id="names"></ul><div id="reel" tabindex="0" aria-label="Recorded waveforms, scrollable"><canvas id="trace"></canvas></div></div>
+</section>
+
 <section id="about">
   <h2>The chip knows only its bitstream</h2>
   <div class="cols">
-    <p>When routing finishes, Bitloom packs every switch and truth table into a bitstream and throws the source away. The simulator reads those bits, follows each wire from pin to pin, and rebuilds the circuit it finds. Then it proves, with a SAT solver, that every output and register on the chip computes exactly what your Verilog says.</p>
+    <p>When routing finishes, Bitloom packs every switch and truth table into a bitstream and throws the source away. The simulator reads those bits, follows each wire from pin to pin, and rebuilds the circuit it finds. Then it proves, with a SAT solver, that every output and register on the chip computes the same function as the logic read from your Verilog.</p>
     <p>Each dark block on the map holds eight logic cells: a four-input lookup table and a flip-flop. Teal threads run across the chip and pink threads run up and down. A thread is bright while its signal is changing.</p>
-    <p>To keep up with a game, the simulator translates the bitstream into WebAssembly and lets your browser compile it to machine code. Everything runs on this page, and nothing is sent anywhere.</p>
+    <p>To keep up with a game, the simulator translates the bitstream into WebAssembly and lets your browser compile it to machine code. Everything runs on this page, and your code never leaves it.</p>
   </div>
 </section>
 

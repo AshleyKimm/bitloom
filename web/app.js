@@ -85,6 +85,8 @@ function build() {
   stale = false; problem(null); edited();
   synth = report = sites = wires = vals = prev = heat = null; hover = -1;
   ['s0', 's1', 's2', 's3', 's4'].forEach(i => $(i).textContent = '');
+  tape = null; $('scope').hidden = true; $('record').disabled = $('vcd').disabled = true;
+  $('wavenote').textContent = 'Record to see every register, input and output, clock by clock.';
   stage(0); device('');
   send('build', { id: ++seq, src: texts.v, asm: texts.asm, seed: seed++ });
 }
@@ -112,8 +114,9 @@ worker.onmessage = ({ data: m }) => {
     $('s1').textContent += `. ${ms(m.ms.place)}`; $('s2').textContent += `. ${ms(m.ms.route)}`;
     $('s3').textContent = `All ${num(m.proof.functions)} functions match the source. ${ms(m.ms.prove)}`;
     $('s4').textContent = `${num(report.bits.length / 2)} bytes. Real hardware with these delays could reach ${(1000 / report.period).toFixed(0)} MHz`;
-    device(kind);
+    device(kind); probes(); $('record').disabled = false;
   } else if (m.t === 'cleared') { if (kind === 'text') term.textContent = ''; }
+  else if (m.t === 'waves') { tape = m; showWaves(); return; }
   else if (m.t === 'sim') live(m);
   draw();
 };
@@ -301,6 +304,78 @@ die.onkeydown = e => {
   if (synth && e.key === '-') zoom(1 / 1.6);
 };
 
-window.bitloom = { state: () => ({ kind, synth, report, cycles: $('pace').textContent, speed }) };
+// ---- Waveforms ----
+let tape = null, signals = [], sigList = [];
+const CW = 26, RH = 28;
+// Collects registers and pins into named buses, most significant bit last
+function probes() {
+  const by = new Map(), index = new Map(); sigList = [];
+  synth.names.forEach((name, i) => {
+    const k = synth.kinds[i]; if (k === 0 || k === 2) return;
+    const sig = k === 4 ? report.pins[name] : report.cellSig[i];
+    const [, n, b] = name.match(/^(.*?)(?:\[(\d+)\])?$/);
+    if (!by.has(n)) by.set(n, { name: n, rank: k > 2 ? 0 : 1, bits: [] });
+    if (!index.has(sig)) { index.set(sig, sigList.length); sigList.push(sig); }
+    // An output register and its pin share a name; keep one of them
+    const bits = by.get(n).bits; if (!bits.some(x => x[0] === +(b ?? 0))) bits.push([+(b ?? 0), index.get(sig)]);
+  });
+  signals = [...by.values()].sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
+  // Bits the optimiser removed are constant, so they are left out and noted
+  for (const s of signals) { s.bits.sort((a, b) => a[0] - b[0]); s.gap = s.bits.at(-1)[0] !== s.bits.length - 1; }
+}
+function valueAt(s, c) {
+  let v = 0n; const row = c * sigList.length;
+  for (const [b, i] of s.bits) if (tape.data[row + i]) v |= 1n << BigInt(b);
+  return v;
+}
+function showWaves() {
+  const q = $('find').value.trim().toLowerCase(), list = signals.filter(s => s.name.toLowerCase().includes(q));
+  $('scope').hidden = !list.length; $('vcd').disabled = false;
+  $('wavenote').textContent = list.length ? `Clocks ${num(tape.from)} to ${num(tape.from + tape.clocks - 1)}. Values are hexadecimal.${list.some(s => s.gap) ? ' Bits marked * were removed because they never change or nothing uses them.' : ''}` : 'No signal has that name.';
+  $('names').innerHTML = list.map(s => `<li title="${esc(s.name)}">${esc(s.name)}${s.gap ? '*' : ''}</li>`).join('');
+  const c = $('trace'), w = tape.clocks * CW, h = 26 + list.length * RH, r = Math.min(devicePixelRatio || 1, 2, 16000 / Math.max(w, h));
+  c.width = w * r; c.height = h * r; c.style.width = w + 'px'; c.style.height = h + 'px';
+  const x = c.getContext('2d'); x.scale(r, r); x.font = '12px "Martian Mono", Consolas, monospace'; x.textBaseline = 'middle';
+  x.fillStyle = '#ffc914';
+  for (let i = 0; i < tape.clocks; i += 8) { x.fillText(tape.from + i, i * CW + 3, 13); x.fillRect(i * CW, 0, 1, 26); }
+  list.forEach((s, k) => {
+    const y = 26 + k * RH, top = y + 6, low = y + RH - 6;
+    x.strokeStyle = s.bits.length > 1 || s.gap ? '#2fd3c3' : '#ff5d8f'; x.lineWidth = 1.5; x.beginPath();
+    let from = 0, v = valueAt(s, 0);
+    for (let i = 1; i <= tape.clocks; i++) {
+      const n = i < tape.clocks ? valueAt(s, i) : null;
+      if (n === v) continue;
+      const a = from * CW, b = i * CW;
+      if (s.bits.length > 1 || s.gap) {
+        x.moveTo(a, y + RH / 2); x.lineTo(a + 3, top); x.lineTo(b - 3, top); x.lineTo(b, y + RH / 2); x.lineTo(b - 3, low); x.lineTo(a + 3, low); x.closePath();
+        const t = v.toString(16), room = Math.floor((b - a - 6) / 8);
+        x.fillStyle = '#fff'; if (room > 0) x.fillText(t.length > room ? (room > 1 ? t.slice(0, room - 1) + '…' : '…') : t, a + 5, y + RH / 2 + 1);
+      } else { const l = v ? top : low; x.lineTo(a, l); x.lineTo(b, l); }
+      from = i; v = n;
+    }
+    x.stroke();
+  });
+}
+$('record').onclick = () => send('record', { clocks: 256, sigs: sigList });
+$('find').oninput = () => tape && showWaves();
+// Value change dump, the format waveform tools such as GTKWave read
+function vcd() {
+  const id = i => { let s = ''; do { s += String.fromCharCode(33 + i % 94); i = Math.floor(i / 94); } while (i); return s; };
+  const wide = s => s.bits.at(-1)[0] + 1, put = (s, v, i) => wide(s) > 1 ? `b${v.toString(2)} ${id(i)}` : `${v}${id(i)}`;
+  const out = ['$timescale 1ns $end', `$scope module ${synth.top} $end`, ...signals.map((s, i) => `$var wire ${wide(s)} ${id(i)} ${s.name.replace(/\s/g, '_')} $end`), '$upscope $end', '$enddefinitions $end'];
+  const last = [];
+  for (let c = 0; c < tape.clocks; c++) {
+    const d = [];
+    signals.forEach((s, i) => { const v = valueAt(s, c); if (v !== last[i]) { last[i] = v; d.push(put(s, v, i)); } });
+    if (d.length) out.push('#' + (tape.from + c), ...d);
+  }
+  return out.join('\n') + `\n#${tape.from + tape.clocks}\n`;
+}
+$('vcd').onclick = async () => {
+  try { await navigator.clipboard.writeText(vcd()); $('wavenote').textContent = 'Copied. Paste into a .vcd file to open it in a tool such as GTKWave.'; }
+  catch { $('wavenote').textContent = 'The browser blocked copying. Allow clipboard access and try again.'; }
+};
+
+window.bitloom = { state: () => ({ vcd: tape && vcd(), wave: tape && signals.map(s => [s.name, [...Array(tape.clocks).keys()].map(c => Number(valueAt(s, c)))]), kind, synth, report, cycles: $('pace').textContent, speed }) };
 choose('pong');
 }

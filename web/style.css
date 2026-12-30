@@ -62,6 +62,17 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) mi
 #steps li { padding: 12px 20px; min-height: 84px; opacity: .55; }
 #steps li.on { background: var(--warp); color: var(--ink); opacity: 1; } #steps li.ok { opacity: 1; }
 #steps b { display: block; font-size: 17px; } #steps span { font-size: 15px; font-variant-numeric: tabular-nums; }
+#waves { background: var(--paper); padding: 28px 20px; }
+#waves h2 { margin: 0 14px 0 0; }
+#waves label { display: flex; align-items: center; gap: 8px; }
+#find { font: 16px var(--ui); min-height: 44px; width: 170px; padding: 0 12px; border: 1.5px solid var(--ink); border-radius: 8px; background: #fff; color: var(--ink); }
+button:disabled { opacity: .45; cursor: default; background: none; }
+#wavenote { margin: 10px 0 0; }
+#scope { display: grid; grid-template-columns: minmax(90px, 190px) minmax(0, 1fr); max-height: 420px; overflow-y: auto; margin-top: 14px; background: var(--die); color: #fff; border-radius: 10px; }
+#names { list-style: none; margin: 0; padding: 26px 0 0; font: 13px/28px var(--code); font-stretch: 75%; }
+#names li { height: 28px; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#reel { overflow-x: auto; outline-offset: -3px; }
+#trace { display: block; }
 #about { padding: 44px 20px 60px; max-width: 1280px; margin: auto; }
 h2 { font-size: 34px; line-height: 1.05; letter-spacing: -0.03em; margin: 0 0 18px; }
 .cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; font-size: 17px; }

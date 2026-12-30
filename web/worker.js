@@ -10,6 +10,17 @@ onmessage = async ({ data: m }) => {
   else if (m.cmd === 'rate' && sim) sim.rate = m.rate;
   else if (m.cmd === 'pause' && sim) { sim.paused = m.on; if (!m.on) tick(); }
   else if (m.cmd === 'step' && sim) { sim.paused = true; advance(1); show(); }
+  else if (m.cmd === 'record' && sim) {
+    // One clock at a time, keeping only the signals the viewer shows
+    const from = sim.cycles, data = new Uint8Array(m.clocks * m.sigs.length);
+    for (let c = 0; c < m.clocks; c++) {
+      advance(1);
+      const v = chip.bytes();
+      for (let i = 0; i < m.sigs.length; i++) data[c * m.sigs.length + i] = v[chip.valsAt + m.sigs[i]];
+    }
+    postMessage({ t: 'waves', id: sim.id, from, clocks: m.clocks, data }, [data.buffer]);
+    if (sim.paused) show();
+  }
   else if (m.cmd === 'reset' && sim) restart();
 };
 

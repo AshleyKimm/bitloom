@@ -10,11 +10,11 @@ Working notes for continuing development. Check each item with
 - Bitstream encode/decode, device simulator, bitstream-to-WebAssembly compiler
 - RV32I core, assembler, instruction-set simulator cross-check
 - SAT-based proof that the decoded bitstream equals the elaborated source
+- Waveform recorder with VCD copy
 - Browser app with live chip map
 
 ## Next, most valuable first
 1. **Carry chains** in the logic cell: smaller, faster adders.
-2. **Waveform viewer** in the page, with VCD export from the command line.
-3. **Snake or breakout written for the RISC-V core** with a frame buffer.
-4. Second-order quality: rewriting on the logic graph, better placer cooling.
-5. Benchmarks table over designs and seeds, recorded in the README.
+2. **Snake or breakout written for the RISC-V core** with a frame buffer.
+3. Second-order quality: rewriting on the logic graph, better placer cooling.
+4. Benchmarks table over designs and seeds, recorded in the README.
