@@ -1,8 +1,9 @@
 #!/bin/sh
 # Builds the tests once, then runs every suite at the same time.
 cd "$(dirname "$0")/.." || exit 1
-cargo test --no-run 2>&1 | grep -E "^(error|warning)" -A9
 mkdir -p target/logs
+cargo test --no-run >target/logs/build.log 2>&1 || { grep -E "^error" -A9 target/logs/build.log | head -60; exit 1; }
+grep -E "^warning" -A9 target/logs/build.log
 for t in tests/*.rs; do
   n=$(basename "$t" .rs)
   (cargo test --test "$n" >"target/logs/$n.log" 2>&1; echo $? >"target/logs/$n.code") &

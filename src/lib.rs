@@ -1,6 +1,7 @@
 //! Bitloom: Verilog in, FPGA bitstream out, with no dependencies.
 pub mod aig;
 pub mod arch;
+pub mod asm;
 pub mod ast;
 pub mod bits;
 pub mod elab;
