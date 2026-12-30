@@ -254,6 +254,20 @@ pub extern "C" fn finish() {
     });
 }
 
+/// Proves the device built by `finish` equivalent to the source. Call it
+/// before simulating, while registers still hold their initial values.
+#[no_mangle]
+pub extern "C" fn verify() {
+    with(|s| {
+        let f = s.fabric.as_ref().unwrap();
+        s.out = match crate::prove::prove(s.design.as_ref().unwrap(), s.nl.unwrap(), s.arch.unwrap(), s.sites, f) {
+            Ok(p) => format!("{{\"functions\":{},\"conflicts\":{}}}", p.functions, p.conflicts),
+            Err(e) => error(0, 0, &e),
+        }
+        .into_bytes()
+    });
+}
+
 /// Address of the signal bytes; stays valid while the device exists.
 #[no_mangle]
 pub extern "C" fn vals() -> *mut u8 {

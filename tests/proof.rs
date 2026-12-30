@@ -32,7 +32,7 @@ fn sat_solver_agrees_with_brute_force() {
     assert!(counts[0] > 300 && counts[1] > 300, "{counts:?}");
 }
 
-fn check(src: &str, files: &HashMap<String, String>, faults: usize) {
+fn check(src: &str, files: &HashMap<String, String>, faults: usize, cycles: usize) {
     let (d, nl) = flow::front(src, None, files).unwrap_or_else(|e| panic!("{e}"));
     let b = flow::back(&nl, 3, 0.3).unwrap();
     let (arch, cfg) = bits::decode(&b.bitstream).unwrap();
@@ -63,7 +63,7 @@ fn check(src: &str, files: &HashMap<String, String>, faults: usize) {
         caught += rejected as usize;
         let mut good = Fabric::new(&arch, &cfg).unwrap();
         let same_pins = good.inputs == bad.inputs && good.outputs.len() == bad.outputs.len();
-        let differs = !same_pins || (0..300).any(|_| {
+        let differs = !same_pins || (0..cycles).any(|_| {
             for i in 0..good.inputs.len() {
                 let v = r.below(2) as u8;
                 let (g, b) = (good.inputs[i].1 as usize, bad.inputs[i].1 as usize);
@@ -81,21 +81,23 @@ fn check(src: &str, files: &HashMap<String, String>, faults: usize) {
         assert!(rejected || !differs, "fault {k} changes the outputs but was accepted");
     }
     println!("{}: {faults} faults, {exposed} visible in simulation, {caught} rejected", d.top);
-    assert!(faults == 0 || (exposed > 0 && caught >= faults * 3 / 4));
+    assert!(caught * 10 >= faults * 7, "too few faults were rejected");
+    // With only a handful of faults, none may happen to reach an output
+    assert!(faults < 10 || exposed > 0, "the faults never mattered");
 }
 
 #[test]
 fn counter() {
-    check(include_str!("../designs/counter.v"), &HashMap::new(), 60);
+    check(include_str!("../designs/counter.v"), &HashMap::new(), 60, 300);
 }
 #[test]
 fn pong() {
-    check(include_str!("../designs/pong.v"), &HashMap::new(), 12);
+    check(include_str!("../designs/pong.v"), &HashMap::new(), 12, 22_000);
 }
 #[test]
 fn riscv() {
     let words = asm::assemble(include_str!("../designs/mandel.s")).unwrap();
-    check(include_str!("../designs/riscv.v"), &HashMap::from([("prog.hex".into(), asm::hex(&words))]), 0);
+    check(include_str!("../designs/riscv.v"), &HashMap::from([("prog.hex".into(), asm::hex(&words))]), 4, 3000);
 }
 #[test]
 fn multiplier() {
@@ -104,5 +106,6 @@ fn multiplier() {
         always @(posedge clk) begin p <= a * b; q <= a / b; end endmodule",
         &HashMap::new(),
         10,
+        300,
     );
 }

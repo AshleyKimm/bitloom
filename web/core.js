@@ -30,6 +30,7 @@ class Bitloom {
     if (!r.error) { this.pins = r.pins; this.valsAt = this.x.vals(); this.count = Math.max(1, ...r.cellSig) + 16; }
     return r;
   }
+  verify() { this.x.verify(); return this.json(); }
   set(pin, v) { this.bytes()[this.valsAt + this.pins[pin]] = v ? 1 : 0; }
   get(pin) { return this.bytes()[this.valsAt + this.pins[pin]]; }
 

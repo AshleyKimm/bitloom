@@ -18,6 +18,7 @@ from the bitstream alone, in the browser, fast enough to play a game on it.
 | Time | Static timing analysis; reports the slowest path | `timing.rs` |
 | Encode | Packs every switch and truth table into bits, with a CRC | `bits.rs` |
 | Simulate | Decodes the bits, traces the wires, rebuilds the circuit | `fabric.rs` |
+| Prove | Shows every output and register equals the source, using a built-in SAT solver | `prove.rs`, `sat.rs` |
 | Speed up | Translates the circuit into a WebAssembly module | `jit.rs` |
 
 The simulator never sees the source or the netlist, so a mistake in any
@@ -31,18 +32,21 @@ earlier step shows up as a broken design.
 ## How it is tested
 - **Expressions**: random Verilog expressions are compared with a separate evaluator in the tests.
 - **Whole flow**: designs are compiled to bytes, decoded, and compared with the source logic on random inputs, cycle by cycle.
+- **Proof**: every build can be proved equivalent to its elaborated source. The tests also break finished chips, one switch or truth-table bit at a time; whenever simulation shows a difference, the prover must have rejected the chip.
+- **SAT solver**: 3,000 random formulas are compared with brute force.
 - **Processor**: random programs must print the same results on the core and on a separate instruction-set simulator.
 - **Generated code**: the WebAssembly must match the interpreter on every signal checked.
 - **Page**: headless Chrome builds each design, plays Pong and checks error messages.
 
-These are tests, not a formal proof; see the roadmap.
+The proof starts from the elaborated logic, so the Verilog front end itself is
+covered by the tests above rather than by the proof.
 
 ## Build
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo build --release --lib --target wasm32-unknown-unknown
 node tools/bundle.js                 # writes web/dist/index.html
-cargo run --release -- build designs/pong.v -o pong.blm
+cargo run --release -- build designs/pong.v --prove -o pong.blm
 
 sh tools/check.sh                    # Rust tests
 node tools/wasm-test.js              # generated code

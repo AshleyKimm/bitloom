@@ -15,6 +15,9 @@ use crate::route::source;
 use crate::sat::Solver;
 use std::collections::HashMap;
 
+/// Words of random patterns per node; more means fewer hopeless SAT calls
+const SIM: usize = 24;
+
 #[derive(Debug, Default)]
 pub struct Proof {
     /// Output, register and RAM pin functions proved equal
@@ -28,12 +31,14 @@ struct Sweep {
     g: Aig,
     solver: Solver,
     /// Random simulation patterns of each node
-    sim: Vec<[u64; 8]>,
+    sim: Vec<[u64; SIM]>,
     var: Vec<u32>,
     /// Proven-equal representative of each node
     rep: Vec<Lit>,
-    class: HashMap<[u64; 8], u32>,
+    class: HashMap<[u64; SIM], u32>,
     seed: u64,
+    mark: Vec<u32>,
+    stamp: u32,
     stats: Proof,
 }
 
@@ -47,6 +52,8 @@ impl Sweep {
             rep: vec![],
             class: HashMap::new(),
             seed: 0x1234_5678_9ABC_DEF1,
+            mark: vec![],
+            stamp: 0,
             stats: Proof::default(),
         };
         s.settle();
@@ -92,7 +99,7 @@ impl Sweep {
                     self.seed ^= self.seed << 17;
                     self.seed
                 }),
-                _ => [0; 8],
+                _ => [0; SIM],
             };
             self.sim.push(sim);
             self.rep.push(i << 1);
@@ -114,6 +121,22 @@ impl Sweep {
             }
         }
     }
+    /// Variables of all logic that `a` and `b` depend on.
+    fn cone(&mut self, a: Lit, b: Lit) -> Vec<u32> {
+        self.stamp += 1;
+        self.mark.resize(self.g.nodes.len(), 0);
+        let (mut todo, mut out) = (vec![a >> 1, b >> 1], vec![]);
+        while let Some(n) = todo.pop() {
+            if std::mem::replace(&mut self.mark[n as usize], self.stamp) == self.stamp {
+                continue;
+            }
+            out.push(self.var[n as usize]);
+            if let Node::And(p, q) = self.g.nodes[n as usize] {
+                todo.extend([p >> 1, q >> 1]);
+            }
+        }
+        out
+    }
     /// Proves or refutes `a == b`; a proof is kept as clauses for later.
     fn equal(&mut self, a: Lit, b: Lit, budget: u64) -> Option<bool> {
         if a == b {
@@ -122,6 +145,8 @@ impl Sweep {
         if a == b ^ 1 {
             return Some(false);
         }
+        let cone = self.cone(a, b);
+        self.solver.focus(&cone);
         let (x, y) = (self.lit(a), self.lit(b));
         for (p, q) in [(x, y ^ 1), (x ^ 1, y)] {
             self.stats.sat_calls += 1;

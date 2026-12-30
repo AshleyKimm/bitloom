@@ -20,7 +20,9 @@ async function build(name, asm) {
   if (r !== 1) throw new Error('unroutable');
   const f = b.finish();
   if (f.error) throw new Error(f.error.msg);
-  console.log(`${name}: ${s.luts} LUTs, ${(1000 / f.period).toFixed(1)} MHz, built in ${(performance.now() - t).toFixed(0)} ms`);
+  const p = b.verify();
+  if (p.error) throw new Error(p.error.msg);
+  console.log(`${name}: ${p.functions} functions proved, ${s.luts} LUTs, ${(1000 / f.period).toFixed(1)} MHz, built in ${(performance.now() - t).toFixed(0)} ms`);
   return { b, s, f };
 }
 

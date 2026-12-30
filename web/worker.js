@@ -58,6 +58,11 @@ async function build({ id, src, asm, seed }) {
   const t3 = performance.now();
   const f = b.finish();
   if (f.error) return say('error', { file: 'v', ...f.error });
+  say('proving');
+  await later();
+  const t4 = performance.now(), proof = b.verify(), t5 = performance.now();
+  if (id !== job) return;
+  if (proof.error) return say('error', { file: 'v', ...proof.error });
   const has = p => p in f.pins;
   const kind = has('rgb[5]') && has('de') && has('vsync') ? 'video' : has('tx_valid') && has('tx_data[7]') ? 'text' : 'pins';
   const trace = kind === 'video' ? [...Array(6).keys()].map(i => `rgb[${i}]`).concat('de', 'vsync')
@@ -66,7 +71,7 @@ async function build({ id, src, asm, seed }) {
   if (id !== job) return;
   chip = b;
   sim = { id, kind, held: {}, paused: false, rate: kind === 'pins' ? 8 : 0, debt: 0, px: new Uint32Array(320 * 240), x: 0, y: 0, w: 0, h: 0, frame: null, text: [], halted: false, cycles: 0, last: performance.now(), mark: performance.now(), markCycles: 0 };
-  say('ready', { f, kind, ms: { place: t2 - t1, route: t3 - t2, load: performance.now() - t3 } });
+  say('ready', { f, kind, ms: { place: t2 - t1, route: t3 - t2, prove: t5 - t4 }, proof });
   tick();
 }
 

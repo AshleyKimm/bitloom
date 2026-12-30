@@ -22,6 +22,8 @@ pub struct Solver {
     heap: Vec<u32>,
     place: Vec<u32>,
     seen: Vec<bool>,
+    /// Variables that may be decided; see `focus`
+    scope: Vec<bool>,
     broken: bool,
     pub conflicts: u64,
 }
@@ -38,6 +40,7 @@ impl Solver {
         self.reason.push(NONE);
         self.activity.push(0.0);
         self.seen.push(false);
+        self.scope.push(true);
         self.place.push(NONE);
         self.watch.push(vec![]);
         self.watch.push(vec![]);
@@ -151,7 +154,7 @@ impl Solver {
             let v = self.trail[i] >> 1;
             self.phase[v as usize] = self.val[v as usize];
             self.val[v as usize] = UNSET;
-            if self.place[v as usize] == NONE {
+            if self.place[v as usize] == NONE && self.scope[v as usize] {
                 self.insert(v);
             }
         }
@@ -221,6 +224,22 @@ impl Solver {
         }
         self.bump /= 0.95;
         (learnt, back)
+    }
+
+    /// Restricts decisions to these variables. This is sound when every other
+    /// variable is a function of them or irrelevant, as for the logic cone of
+    /// a query: once the cone is assigned without conflict, the rest follows.
+    pub fn focus(&mut self, vars: &[u32]) {
+        for v in std::mem::take(&mut self.heap) {
+            self.place[v as usize] = NONE;
+        }
+        self.scope.fill(false);
+        for &v in vars {
+            self.scope[v as usize] = true;
+            if self.val[v as usize] == UNSET {
+                self.insert(v);
+            }
+        }
     }
 
     /// Looks for a model with the given literals true. Returns `None` when

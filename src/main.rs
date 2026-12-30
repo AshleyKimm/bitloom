@@ -4,7 +4,7 @@ use std::time::Instant;
 
 const HELP: &str = "bitloom - Verilog to bitstream
 
-usage: bitloom-cli build <file.v>... [--top NAME] [--seed N] [--effort X] [-o out.blm]
+usage: bitloom-cli build <file.v>... [--top NAME] [--seed N] [--effort X] [--prove] [-o out.blm]
        bitloom-cli info  <file.blm>
 
 Files read with $readmemh are looked up next to the first source file.";
@@ -37,7 +37,7 @@ fn info(path: &str) -> Result<(), String> {
 }
 
 fn build(args: &[String]) -> Result<(), String> {
-    let (mut srcs, mut top, mut seed, mut effort, mut out) = (vec![], None, 1, 1.0, None);
+    let (mut srcs, mut top, mut seed, mut effort, mut out, mut prove) = (vec![], None, 1, 1.0, None, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or(format!("{a} needs a value"));
@@ -45,6 +45,7 @@ fn build(args: &[String]) -> Result<(), String> {
             "--top" => top = Some(val()?),
             "--seed" => seed = val()?.parse().map_err(|_| "bad --seed")?,
             "--effort" => effort = val()?.parse().map_err(|_| "bad --effort")?,
+            "--prove" => prove = true,
             "-o" => out = Some(val()?),
             _ => srcs.push(a.clone()),
         }
@@ -75,6 +76,12 @@ fn build(args: &[String]) -> Result<(), String> {
     println!("timing     {:.2} ns, {:.1} MHz", b.report.period, 1000.0 / b.report.period);
     for (c, at) in &b.report.path {
         println!("             {at:>6.2} ns  {}", nl.cells[*c as usize].name);
+    }
+    if prove {
+        let t = Instant::now();
+        let (a, c) = bitloom::bits::decode(&b.bitstream)?;
+        let p = bitloom::prove::prove(&d, &nl, &a, &b.sites, &bitloom::fabric::Fabric::new(&a, &c)?)?;
+        println!("proof      {:>7.0?}  all {} functions in the bitstream equal the source", t.elapsed(), p.functions);
     }
     if let Some(o) = out {
         std::fs::write(&o, &b.bitstream).map_err(|e| format!("{o}: {e}"))?;

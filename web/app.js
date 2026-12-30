@@ -84,7 +84,7 @@ function choose(id) {
 function build() {
   stale = false; problem(null); edited();
   synth = report = sites = wires = vals = prev = heat = null; hover = -1;
-  ['s0', 's1', 's2', 's3'].forEach(i => $(i).textContent = '');
+  ['s0', 's1', 's2', 's3', 's4'].forEach(i => $(i).textContent = '');
   stage(0); device('');
   send('build', { id: ++seq, src: texts.v, asm: texts.asm, seed: seed++ });
 }
@@ -104,12 +104,14 @@ worker.onmessage = ({ data: m }) => {
     sites = m.sites; wires = null; if (m.done) stage(2);
     $('s1').textContent = `${num(synth.cells)} cells on a ${size}×${size} grid, ${num(Math.round(m.wire))} wire units`;
   } else if (m.t === 'route') {
-    wires = m.wires; if (m.done) stage(3);
+    wires = m.wires;
     $('s2').textContent = m.over ? `Pass ${m.round}: ${num(m.over)} wires contested` : `Every wire has one owner after ${m.round} passes`;
-  } else if (m.t === 'ready') {
-    report = m.f; kind = m.kind; stage(4);
+  } else if (m.t === 'proving') stage(3);
+  else if (m.t === 'ready') {
+    report = m.f; kind = m.kind; stage(5);
     $('s1').textContent += `. ${ms(m.ms.place)}`; $('s2').textContent += `. ${ms(m.ms.route)}`;
-    $('s3').textContent = `${num(report.bits.length / 2)} bytes. Real hardware with these delays could reach ${(1000 / report.period).toFixed(0)} MHz`;
+    $('s3').textContent = `All ${num(m.proof.functions)} functions match the source. ${ms(m.ms.prove)}`;
+    $('s4').textContent = `${num(report.bits.length / 2)} bytes. Real hardware with these delays could reach ${(1000 / report.period).toFixed(0)} MHz`;
     device(kind);
   } else if (m.t === 'cleared') { if (kind === 'text') term.textContent = ''; }
   else if (m.t === 'sim') live(m);

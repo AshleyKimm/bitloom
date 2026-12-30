@@ -46,6 +46,7 @@ const tests = {
     const b = await t.js(PIX);
     t.check(b < a, `W moves the left paddle up (${a} to ${b})`);
     await sleep(700); console.log('pong:', await t.js('pace.textContent'));
+    t.check((await t.js('s3.textContent')).includes('match the source'), 'bitstream is proved equal to the source');
     t.check(await t.js('chip.clientHeight <= innerHeight'), 'chip map fits the window');
     await t.js('slow.click()'); await sleep(200); await t.shot('pong');
   }),

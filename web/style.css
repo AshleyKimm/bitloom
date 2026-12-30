@@ -58,7 +58,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) mi
 #speed { display: flex; align-items: center; gap: 10px; }
 #rate { flex: 1; accent-color: var(--ink); min-height: 44px; }
 
-#steps { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--ink); color: var(--paper); }
+#steps { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--ink); color: var(--paper); }
 #steps li { padding: 12px 20px; min-height: 84px; opacity: .55; }
 #steps li.on { background: var(--warp); color: var(--ink); opacity: 1; } #steps li.ok { opacity: 1; }
 #steps b { display: block; font-size: 17px; } #steps span { font-size: 15px; font-variant-numeric: tabular-nums; }
