@@ -13,11 +13,12 @@ Working notes for continuing development. Check each item with
 - Waveform recorder with VCD copy
 - Carry chains, kept only where they measured better than plain logic
 - Snake in RISC-V assembly on a small video console
+- Cut rewriting on the logic graph, with fanout counts recounted in test builds
+- `bench` command and a benchmark table in the README
 - Browser app with live chip map
 
 ## Next, most valuable first
-1. Second-order quality: rewriting on the logic graph, better placer cooling.
-2. Benchmarks table over designs and seeds, recorded in the README.
+1. Better placer cooling.
 
 ## Notes
 - A LUT's truth table is permuted in `bits.rs`; pin 0 of a carry cell is fixed.

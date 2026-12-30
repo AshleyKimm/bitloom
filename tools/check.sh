@@ -10,6 +10,8 @@ for t in tests/*.rs; do
 done
 wait
 bad=0
+cargo test --lib >target/logs/lib.log 2>&1 || { bad=1; tail -30 target/logs/lib.log; }
+grep "^test result" target/logs/lib.log | sed "s/^/lib: /"
 for t in tests/*.rs; do
   n=$(basename "$t" .rs)
   grep "^test result" "target/logs/$n.log" | sed "s/^/$n: /"

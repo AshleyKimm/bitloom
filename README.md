@@ -12,6 +12,7 @@ from the bitstream alone, in the browser, fast enough to play a game on it.
 | --- | --- | --- |
 | Parse and elaborate | Verilog subset to an and-inverter graph, by symbolically executing each process | `parser.rs`, `elab.rs`, `aig.rs` |
 | Optimise | Removes dead and constant logic, merges registers, balances trees | `opt.rs` |
+| Rewrite | Replaces groups of gates with up to 4 inputs by cheaper equivalents, sharing logic that already exists | `rewrite.rs` |
 | Map | Covers the graph with 4-input lookup tables: depth first, then area | `map.rs` |
 | Place | Timing-driven simulated annealing | `place.rs` |
 | Route | PathFinder negotiated congestion with A* search | `route.rs` |
@@ -48,10 +49,32 @@ One build each, with seed 1, measured with `tools/wasm-test.js` when chains were
 added; later changes to the designs shift the figures slightly. Clock speeds vary by a
 few MHz between seeds and use this project's invented delays.
 
+## Benchmarks
+Means over 8 placement seeds, with logic rewriting off and on. Every one of
+these builds was proved equivalent to its source. Repeat with
+`cargo run --release -- bench designs`.
+
+| Design | Rewriting | LUTs | Flip-flops | Block RAMs | Logic depth | Clock, MHz (range) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Counter | off | 53 | 16 | 0 | 2 | 230.3 (218.8 to 242.1) |
+| Counter | on | 53 | 16 | 0 | 2 | 230.3 (218.8 to 242.1) |
+| Pong | off | 644 | 72 | 0 | 12 | 70.6 (67.7 to 73.0) |
+| Pong | on | 616 | 72 | 0 | 11 | 77.2 (67.8 to 84.5) |
+| RISC-V core | off | 1,725 | 157 | 20 | 13 | 56.6 (54.2 to 60.0) |
+| RISC-V core | on | 1,700 | 157 | 20 | 11 | 60.9 (58.9 to 63.5) |
+| Snake console | off | 1,698 | 191 | 23 | 13 | 55.6 (53.5 to 57.6) |
+| Snake console | on | 1,669 | 191 | 23 | 11 | 59.6 (57.1 to 64.2) |
+
+Rewriting mostly shortens the longest path: 7 to 9% faster clocks on average for
+the three larger designs, with 1 to 4% fewer lookup tables. The ranges overlap on
+some designs, so a single seed can go the other way. The four designs were also
+used while tuning the toolchain, so they are not an independent test.
+
 ## How it is tested
 - **Expressions**: random Verilog expressions are compared with a separate evaluator in the tests.
 - **Whole flow**: designs are compiled to bytes, decoded, and compared with the source logic on random inputs, cycle by cycle.
 - **Proof**: every build can be proved equivalent to its elaborated source. The tests also break finished chips, one switch or truth-table bit at a time; whenever simulation from random states shows a difference, the prover must have rejected the chip.
+- **Rewriting**: the replacement library is checked on all 65,536 functions of 4 inputs, and proofs compare against the logic from before rewriting.
 - **SAT solver**: 3,000 random formulas are compared with brute force.
 - **Processor**: random programs must print the same results on the core and on a separate instruction-set simulator.
 - **Snake**: the game plays itself for hundreds of moves while the test checks the rules from the picture alone.

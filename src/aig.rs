@@ -39,6 +39,16 @@ impl Aig {
         self.nodes.push(n);
         (self.nodes.len() as u32 - 1) << 1
     }
+    /// Forgets every node from `len` on.
+    pub fn rollback(&mut self, len: usize) {
+        for n in self.nodes.drain(len..) {
+            match n {
+                Node::And(a, b) => drop(self.hash.remove(&(a, b))),
+                Node::Sum(..) | Node::Carry(..) => drop(self.hard.remove(&n)),
+                _ => {}
+            }
+        }
+    }
     pub fn ands(&self) -> usize {
         self.nodes.iter().filter(|n| matches!(n, Node::And(..))).count()
     }

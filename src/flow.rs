@@ -5,7 +5,7 @@ use crate::map::{Kind, Netlist};
 use crate::place::{Placer, Site};
 use crate::route::{Router, Tree};
 use crate::timing::{Graph, Report};
-use crate::{bits, map, parser};
+use crate::{bits, map, parser, rewrite};
 use std::collections::HashMap;
 
 pub struct Usage {
@@ -54,10 +54,16 @@ pub fn pick_device(nl: &Netlist) -> Result<usize, String> {
     ))
 }
 
+/// Returns the design as read from the source, which proofs refer to, and the
+/// netlist of its optimised form.
 pub fn front(src: &str, top: Option<&str>, files: &HashMap<String, String>) -> Result<(Design, Netlist), crate::lexer::Error> {
+    front_with(src, top, files, true)
+}
+
+pub fn front_with(src: &str, top: Option<&str>, files: &HashMap<String, String>, optimise: bool) -> Result<(Design, Netlist), crate::lexer::Error> {
     let mods = parser::parse(src)?;
     let d = elaborate(&mods, &Options { top, files })?;
-    let nl = map::map(&d);
+    let nl = if optimise { rewrite::optimise(&d).1 } else { map::map(&d) };
     Ok((d, nl))
 }
 

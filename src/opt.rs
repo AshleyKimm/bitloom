@@ -221,7 +221,7 @@ pub fn roots(d: &Design) -> Vec<Lit> {
     v
 }
 
-fn remap(d: &Design, aig: Aig, m: &[Lit]) -> Design {
+pub fn remap(d: &Design, aig: Aig, m: &[Lit]) -> Design {
     let mut o = d.clone();
     let f = |l: &mut Lit| *l = m[(*l >> 1) as usize] ^ (*l & 1);
     o.aig = aig;
@@ -298,7 +298,7 @@ fn soften(d: &Design) -> Design {
 }
 
 /// Extends `level` to nodes just added. Carries are nearly free.
-fn grow(g: &Aig, level: &mut Vec<u32>) {
+pub fn grow(g: &Aig, level: &mut Vec<u32>) {
     while level.len() < g.nodes.len() {
         let n = level.len() as u32;
         let (k, count) = g.kids(n);
@@ -308,7 +308,7 @@ fn grow(g: &Aig, level: &mut Vec<u32>) {
 }
 
 /// Rebuilds every multi-input AND as a tree that joins early signals first.
-fn balance(d: &Design) -> Design {
+pub fn balance(d: &Design) -> Design {
     let old = &d.aig;
     let mut refs = vec![0u32; old.nodes.len()];
     let mut inv = vec![false; old.nodes.len()];

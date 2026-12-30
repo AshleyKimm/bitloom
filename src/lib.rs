@@ -16,6 +16,7 @@ pub mod opt;
 pub mod parser;
 pub mod place;
 pub mod prove;
+pub mod rewrite;
 pub mod route;
 pub mod sat;
 pub mod timing;

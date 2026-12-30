@@ -3,6 +3,7 @@
 mod common;
 use bitloom::{asm, bits, fabric::Fabric, flow, place::Rng, prove::prove, sat::Solver};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Exhaustive check of small random formulas against brute force.
 #[test]
@@ -44,9 +45,10 @@ fn check(src: &str, files: &HashMap<String, String>, faults: usize, states: usiz
     // Break one thing at a time. A change may be harmless (a truth-table row
     // that can never be selected), so compare with simulation: whenever that
     // finds a difference, the prover must have rejected the build.
-    let mut r = Rng(42);
-    let (mut undecodable, mut caught, mut exposed) = (0, 0, 0);
-    for k in 0..faults {
+    // Each fault has its own seed, so the threads don't affect the outcome.
+    // Returns (rejected by proof, seen by simulation), or None if undecodable.
+    let try_fault = |k: usize| -> Option<(bool, bool)> {
+        let mut r = Rng(42 + 7919 * k as u64);
         let mut c = cfg.clone();
         if k % 2 == 0 {
             let used: Vec<usize> = (0..c.lut.len()).filter(|&i| c.lut[i] != 0).collect();
@@ -65,12 +67,8 @@ fn check(src: &str, files: &HashMap<String, String>, faults: usize, states: usiz
             let used: Vec<usize> = (0..c.mux.len()).filter(|&i| c.mux[i] > 1).collect();
             c.mux[used[r.below(used.len())]] -= 1;
         }
-        let Ok(mut bad) = Fabric::new(&arch, &c) else {
-            undecodable += 1;
-            continue;
-        };
+        let mut bad = Fabric::new(&arch, &c).ok()?;
         let rejected = prove(&d, &nl, &arch, &b.sites, &bad).is_err();
-        caught += rejected as usize;
         // Put both chips in the same random state and compare every output,
         // next register value and RAM pin: exactly what a proof promises.
         let mut good = Fabric::new(&arch, &cfg).unwrap();
@@ -99,9 +97,28 @@ fn check(src: &str, files: &HashMap<String, String>, faults: usize, states: usiz
             bad.clock();
             state.iter().any(|&x| good.vals[x as usize] != bad.vals[x as usize])
         });
-        exposed += differs as usize;
         assert!(rejected || !differs, "fault {k} changes the behaviour but was accepted");
-    }
+        Some((rejected, differs))
+    };
+    let next = AtomicUsize::new(0);
+    let worker = || {
+        let mut seen = vec![];
+        loop {
+            let k = next.fetch_add(1, Ordering::Relaxed);
+            if k >= faults {
+                return seen;
+            }
+            seen.push(try_fault(k));
+        }
+    };
+    let results: Vec<_> = std::thread::scope(|s| {
+        let hands: Vec<_> = (0..3).map(|_| s.spawn(worker)).collect();
+        hands.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    assert_eq!(results.len(), faults);
+    let undecodable = results.iter().filter(|x| x.is_none()).count();
+    let caught = results.iter().flatten().filter(|x| x.0).count();
+    let exposed = results.iter().flatten().filter(|x| x.1).count();
     println!("{}: {faults} faults, {undecodable} undecodable; of the rest, {exposed} seen by simulation and {caught} rejected by proof", d.top);
     // Large designs hide many faults behind rare conditions, which the proof
     // finds and random states do not, so only ask that some were visible.
@@ -119,7 +136,7 @@ fn pong() {
 #[test]
 fn riscv() {
     let words = asm::assemble(include_str!("../designs/mandel.s")).unwrap();
-    check(concat!(include_str!("../designs/riscv.v"), include_str!("../designs/cpu.v")), &HashMap::from([("prog.hex".into(), asm::hex(&words))]), 6, 1500);
+    check(concat!(include_str!("../designs/riscv.v"), include_str!("../designs/cpu.v")), &HashMap::from([("prog.hex".into(), asm::hex(&words))]), 20, 1500);
 }
 #[test]
 fn multiplier() {
@@ -157,5 +174,5 @@ fn carry_chains() {
 fn console() {
     let words = asm::assemble(include_str!("../designs/snake.s")).unwrap();
     let src = concat!(include_str!("../designs/console.v"), include_str!("../designs/cpu.v"));
-    check(src, &HashMap::from([("prog.hex".into(), asm::hex(&words))]), 6, 1500);
+    check(src, &HashMap::from([("prog.hex".into(), asm::hex(&words))]), 20, 1500);
 }
