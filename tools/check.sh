@@ -6,7 +6,7 @@ cargo test --no-run >target/logs/build.log 2>&1 || { grep -E "^error" -A9 target
 grep -E "^warning" -A9 target/logs/build.log
 for t in tests/*.rs; do
   n=$(basename "$t" .rs)
-  (cargo test --test "$n" >"target/logs/$n.log" 2>&1; echo $? >"target/logs/$n.code") &
+  (cargo test --test "$n" -- --show-output >"target/logs/$n.log" 2>&1; echo $? >"target/logs/$n.code") &
 done
 wait
 bad=0
