@@ -1,0 +1,55 @@
+# Bitloom
+
+An FPGA toolchain written from scratch in Rust, with no dependencies. It
+compiles Verilog to a bitstream for a made-up FPGA, then simulates that FPGA
+from the bitstream alone, in the browser, fast enough to play a game on it.
+
+**Try it:** build it (below), then open `web/dist/index.html`. No server needed.
+
+## What happens when you press Build
+
+| Step | What it does | Code |
+| --- | --- | --- |
+| Parse and elaborate | Verilog subset to an and-inverter graph, by symbolically executing each process | `parser.rs`, `elab.rs`, `aig.rs` |
+| Optimise | Removes dead and constant logic, merges registers, balances trees | `opt.rs` |
+| Map | Covers the graph with 4-input lookup tables: depth first, then area | `map.rs` |
+| Place | Timing-driven simulated annealing | `place.rs` |
+| Route | PathFinder negotiated congestion with A* search | `route.rs` |
+| Time | Static timing analysis; reports the slowest path | `timing.rs` |
+| Encode | Packs every switch and truth table into bits, with a CRC | `bits.rs` |
+| Simulate | Decodes the bits, traces the wires, rebuilds the circuit | `fabric.rs` |
+| Speed up | Translates the circuit into a WebAssembly module | `jit.rs` |
+
+The simulator never sees the source or the netlist, so a mistake in any
+earlier step shows up as a broken design.
+
+## Example designs
+- `pong.v`: Pong as pure logic, with no processor or frame buffer.
+- `riscv.v`: an RV32I processor. `mandel.s` runs on it, built by the included assembler.
+- `counter.v`: a small one to edit first.
+
+## How it is tested
+- **Expressions**: random Verilog expressions are compared with a separate evaluator in the tests.
+- **Whole flow**: designs are compiled to bytes, decoded, and compared with the source logic on random inputs, cycle by cycle.
+- **Processor**: random programs must print the same results on the core and on a separate instruction-set simulator.
+- **Generated code**: the WebAssembly must match the interpreter on every signal checked.
+- **Page**: headless Chrome builds each design, plays Pong and checks error messages.
+
+These are tests, not a formal proof; see the roadmap.
+
+## Build
+```sh
+rustup target add wasm32-unknown-unknown
+cargo build --release --lib --target wasm32-unknown-unknown
+node tools/bundle.js                 # writes web/dist/index.html
+cargo run --release -- build designs/pong.v -o pong.blm
+
+sh tools/check.sh                    # Rust tests
+node tools/wasm-test.js              # generated code
+node tools/browser-test.js           # needs Chrome
+```
+
+## Limits
+- The FPGA is invented and its delays are plausible constants, so reported clock speeds are not those of a real chip.
+- One clock, synchronous resets, two-state logic (no X or Z). Tasks, `while` loops, structs and most SystemVerilog are not supported.
+- Adders use ordinary lookup tables because the fabric has no carry chains yet.

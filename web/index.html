@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bitloom</title>
+<meta name="claude:search" content="An FPGA toolchain that runs in the browser. Edit Verilog, watch it become logic cells that are placed and wired on a chip, then use the finished chip: play Pong or run a RISC-V processor on it. Bright yellow page with a dark, live chip map. Also described as a hardware compiler, place and route visualiser, or chip simulator.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;700&family=Martian+Mono:wdth,wght@87.5,400;87.5,600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Bitloom</h1>
+  <p>Write a circuit in Verilog. Bitloom weaves it into a chip, then runs the chip.</p>
+  <nav id="designs" aria-label="Example designs"></nav>
+</header>
+
+<main>
+  <section id="source" aria-label="Source code">
+    <div class="bar">
+      <div id="files" role="tablist"></div>
+      <button id="revert" class="quiet" hidden>Undo my edits</button>
+    </div>
+    <div id="editor">
+      <pre id="gutter" aria-hidden="true"></pre>
+      <div id="pane"><pre id="paint" aria-hidden="true"></pre><textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Source code"></textarea></div>
+    </div>
+    <p id="problem" role="alert" hidden></p>
+    <button id="build">Build chip</button>
+  </section>
+
+  <section id="chip" aria-label="Chip map">
+    <canvas id="die" tabindex="0" aria-label="Map of the chip. Arrow keys pan, plus and minus zoom."></canvas>
+    <p id="tip" hidden></p>
+    <div id="tools">
+      <button id="slow" aria-pressed="false">Slowest path</button>
+      <button id="out" aria-label="Zoom out">−</button>
+      <button id="in" aria-label="Zoom in">+</button>
+    </div>
+  </section>
+
+  <section id="device" aria-label="Chip outputs">
+    <div id="stage"></div>
+    <div id="keys"></div>
+    <div class="bar" id="run">
+      <button id="pause">Pause</button><button id="step">Step one clock</button><button id="reset">Restart</button>
+    </div>
+    <label id="speed" hidden>Clock speed <input type="range" id="rate" min="0" max="20" step="1" value="3"><output id="hz" for="rate"></output></label>
+    <p id="pace" aria-live="off"></p>
+  </section>
+</main>
+
+<ol id="steps" aria-label="Build steps">
+  <li><b>Synthesise</b><span id="s0"></span></li>
+  <li><b>Place</b><span id="s1"></span></li>
+  <li><b>Route</b><span id="s2"></span></li>
+  <li><b>Load</b><span id="s3"></span></li>
+</ol>
+
+<section id="about">
+  <h2>The chip knows only its bitstream</h2>
+  <div class="cols">
+    <p>When routing finishes, Bitloom packs every switch and truth table into a bitstream and throws the source away. The simulator reads those bits, follows each wire from pin to pin, and rebuilds the circuit it finds. If one switch were wrong, Pong would break.</p>
+    <p>Each dark block on the map holds eight logic cells: a four-input lookup table and a flip-flop. Teal threads run across the chip and pink threads run up and down. A thread is bright while its signal is changing.</p>
+    <p>To keep up with a game, the simulator translates the bitstream into WebAssembly and lets your browser compile it to machine code. Everything runs on this page, and nothing is sent anywhere.</p>
+  </div>
+</section>
+
+<script id="assets" type="application/json">{}</script>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
