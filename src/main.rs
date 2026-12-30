@@ -4,7 +4,7 @@ use std::time::Instant;
 
 const HELP: &str = "bitloom - Verilog to bitstream
 
-usage: bitloom-cli build <file.v>... [--top NAME] [--seed N] [--effort X] [--prove] [-o out.blm]
+usage: bitloom-cli build <file.v>... [--top NAME] [--seed N] [--effort X] [--asm prog.s] [--prove] [-o out.blm]
        bitloom-cli info  <file.blm>
 
 Files read with $readmemh are looked up next to the first source file.";
@@ -37,7 +37,7 @@ fn info(path: &str) -> Result<(), String> {
 }
 
 fn build(args: &[String]) -> Result<(), String> {
-    let (mut srcs, mut top, mut seed, mut effort, mut out, mut prove) = (vec![], None, 1, 1.0, None, false);
+    let (mut srcs, mut top, mut seed, mut effort, mut out, mut prove, mut asm) = (vec![], None, 1, 1.0, None, false, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or(format!("{a} needs a value"));
@@ -45,6 +45,7 @@ fn build(args: &[String]) -> Result<(), String> {
             "--top" => top = Some(val()?),
             "--seed" => seed = val()?.parse().map_err(|_| "bad --seed")?,
             "--effort" => effort = val()?.parse().map_err(|_| "bad --effort")?,
+            "--asm" => asm = Some(val()?),
             "--prove" => prove = true,
             "-o" => out = Some(val()?),
             _ => srcs.push(a.clone()),
@@ -63,6 +64,11 @@ fn build(args: &[String]) -> Result<(), String> {
         if n.ends_with(".hex") || n.ends_with(".mem") {
             files.insert(n, std::fs::read_to_string(e.path()).unwrap_or_default());
         }
+    }
+    if let Some(p) = asm {
+        let text = std::fs::read_to_string(&p).map_err(|e| format!("{p}: {e}"))?;
+        let words = bitloom::asm::assemble(&text).map_err(|e| format!("{p}:{e}"))?;
+        files.insert("prog.hex".into(), bitloom::asm::hex(&words));
     }
     let t = Instant::now();
     let (d, nl) = flow::front(&text, top.as_deref(), &files).map_err(|e| format!("{first}:{e}"))?;

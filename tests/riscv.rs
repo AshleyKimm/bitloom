@@ -8,16 +8,21 @@ struct Iss {
     x: [u32; 32],
     mem: Vec<u8>,
     tx: Vec<u8>,
+    /// Picture memory, buttons and instruction count, for the console
+    squares: Vec<u8>,
+    buttons: u32,
+    count: u64,
 }
 
 impl Iss {
     fn new(prog: &[u32]) -> Iss {
         let mut mem: Vec<u8> = prog.iter().flat_map(|w| w.to_le_bytes()).collect();
         mem.resize(8192, 0);
-        Iss { pc: 0, x: [0; 32], mem, tx: vec![] }
+        Iss { pc: 0, x: [0; 32], mem, tx: vec![], squares: vec![0; 768], buttons: 0, count: 0 }
     }
     /// Executes one instruction; false when the program stops.
     fn step(&mut self) -> bool {
+        self.count += 1;
         let at = self.pc as usize;
         let i = u32::from_le_bytes(self.mem[at..at + 4].try_into().unwrap());
         let (rd, f3, a, b) = ((i >> 7 & 31) as usize, i >> 12 & 7, self.x[(i >> 15 & 31) as usize], self.x[(i >> 20 & 31) as usize]);
@@ -41,6 +46,8 @@ impl Iss {
                 let t = match f3 { 0 => a == b, 1 => a != b, 4 => (a as i32) < b as i32, 5 => a as i32 >= b as i32, 6 => a < b, _ => a >= b };
                 if t { next = self.pc.wrapping_add(v); }
             }
+            // The core takes just over three clocks per instruction
+            3 if a >> 28 == 1 => out = Some(if a.wrapping_add(imm) & 8 != 0 { self.buttons } else { (self.count * 3) as u32 }),
             3 => {
                 let m = &self.mem[a.wrapping_add(imm) as usize..];
                 out = Some(match f3 {
@@ -53,7 +60,9 @@ impl Iss {
             }
             0x23 => {
                 let to = a.wrapping_add((i as i32 >> 25 << 5) as u32 | (i >> 7 & 31));
-                if to >> 28 == 1 {
+                if to >> 16 == 0x1001 {
+                    self.squares[(to as usize & 0xffff) / 4] = b as u8;
+                } else if to >> 28 == 1 {
                     self.tx.push(b as u8);
                 } else {
                     (0..1usize << f3).for_each(|k| self.mem[to as usize + k] = (b >> (8 * k)) as u8);
@@ -135,7 +144,7 @@ fn random_program(seed: u64) -> String {
 fn build(prog: &str) -> (bitloom::elab::Design, bitloom::map::Netlist, Vec<u32>) {
     let words = asm::assemble(prog).unwrap_or_else(|e| panic!("{e}"));
     let files = HashMap::from([("prog.hex".to_string(), asm::hex(&words))]);
-    let (d, nl) = flow::front(include_str!("../designs/riscv.v"), None, &files).unwrap_or_else(|e| panic!("{e}"));
+    let (d, nl) = flow::front(concat!(include_str!("../designs/riscv.v"), include_str!("../designs/cpu.v")), None, &files).unwrap_or_else(|e| panic!("{e}"));
     (d, nl, words)
 }
 
@@ -191,4 +200,61 @@ fn bitstream_runs_mandelbrot() {
     println!("{} LUTs, {:.1} MHz, {} cycles in {:?}", flow::usage(&nl).luts, 1000.0 / b.report.period, f.cycles, t.elapsed());
     assert_eq!(tx, iss.tx[..tx.len()]);
     assert_eq!(tx.len(), 400);
+}
+
+/// Plays Snake on the instruction-set simulator, checking the rules by
+/// looking only at the picture.
+#[test]
+fn snake_follows_the_rules() {
+    const HEAD: u8 = 0b101110;
+    const BODY: u8 = 0b001100;
+    const FOOD: u8 = 0b110100;
+    const WALL: u8 = 0b010110;
+    const DEAD: u8 = 0b110001;
+    let words = asm::assemble(include_str!("../designs/snake.s")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(words.len() * 4 < 0xc00, "program overlaps its data");
+    let mut m = Iss::new(&words);
+    let find = |m: &Iss, c: u8| (0..768).filter(|&i| m.squares[i] == c).collect::<Vec<_>>();
+    // One move takes at least 20,000 instructions, so sampling faster than
+    // that sees every position
+    let run = |m: &mut Iss, n: u64| (0..n).for_each(|_| assert!(m.step(), "program stopped"));
+    run(&mut m, 30_000);
+    assert_eq!(find(&m, WALL).len(), 2 * 32 + 2 * 22);
+    let (mut best, mut games, mut moves) = (0, 1, 0);
+    let mut last = (find(&m, HEAD), find(&m, BODY).len());
+    assert_eq!(last.1, 3);
+    for _ in 0..4000 {
+        run(&mut m, 5_000);
+        let now = (find(&m, HEAD), find(&m, BODY).len());
+        if !find(&m, DEAD).is_empty() || now.0.len() != 1 || last.0.len() != 1 || now.1 < last.1 {
+            games += (now.1 < last.1) as u32;
+            last = now;
+            continue;
+        }
+        let (a, b) = (last.0[0] as i32, now.0[0] as i32);
+        if a != b {
+            moves += 1;
+            assert!([1, 32].contains(&(a - b).abs()), "head jumped from {a} to {b}");
+            assert!(now.1 - last.1 <= 1, "grew by more than one");
+            assert_eq!(m.squares[a as usize], BODY);
+        }
+        assert_eq!(find(&m, FOOD).len(), 1);
+        best = best.max(now.1);
+        last = now;
+    }
+    println!("self-play: {moves} moves, {games} games, longest body {best}");
+    assert!(moves > 500 && best > 15);
+
+    // A button starts a real game; steering up then ends it at the wall
+    m.buttons = 1;
+    run(&mut m, 60_000);
+    m.buttons = 0;
+    assert_eq!(find(&m, BODY).len(), 3);
+    let start = find(&m, HEAD)[0];
+    run(&mut m, 60_000);
+    let after = find(&m, HEAD)[0];
+    assert!(after < start && (start - after) % 32 <= 1, "did not steer up: {start} to {after}");
+    run(&mut m, 700_000);
+    assert_eq!(find(&m, DEAD).len(), 1);
+    assert!(find(&m, 0b111111).len() >= 20, "score is shown");
 }

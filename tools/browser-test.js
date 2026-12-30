@@ -50,6 +50,23 @@ const tests = {
     t.check(await t.js('chip.clientHeight <= innerHeight'), 'chip map fits the window');
     await t.js('slow.click()'); await sleep(200); await t.shot('pong');
   }),
+  snake: () => session('snake', 1440, 900, async t => {
+    await t.js(`document.querySelector('[data-d=snake]').click()`);
+    await t.until(ready('video'));
+    // Square under the head, found by its colour in the middle of each square
+    const head = `(() => { const c = document.querySelector('#stage canvas'); if (c.height < 120) return -1; const d = c.getContext('2d').getImageData(0, 0, 160, 120).data; for (let r = 0; r < 24; r++) for (let k = 0; k < 32; k++) { const i = ((r * 5 + 2) * 160 + k * 5 + 2) * 4; if (d[i] === 170 && d[i + 1] === 255 && d[i + 2] === 170) return r * 32 + k; } return -1; })()`;
+    await t.until(head + ' >= 0'); const a = await t.js(head);
+    await t.until(`${head} >= 0 && ${head} !== ${a}`); t.check(true, 'snake moves by itself');
+    await t.key('keyDown', 'ArrowUp'); await t.until(`${head} >> 5 === 12 && (${head} & 31) < 14`); await t.key('keyUp', 'ArrowUp');
+    t.check(true, 'a key starts a new game');
+    await t.key('keyDown', 'ArrowUp'); await t.until(`(${head} >> 5) <= 10 && ${head} >= 0`); await t.key('keyUp', 'ArrowUp');
+    t.check(true, 'the up arrow steers the snake up');
+    await sleep(600); console.log('snake:', await t.js('pace.textContent')); await t.shot('snake');
+    await t.js(`document.querySelector('[data-f=lib]').click(); code.value = code.value.replace('reg [31:0] pc = 0;', 'reg [31:0] pc = zero;'); code.oninput(); document.getElementById('build').click()`);
+    await t.until("!document.getElementById('problem').hidden");
+    const line = await t.js(`code.value.split('\\n').findIndex(l => l.includes('pc = zero')) + 1`);
+    t.check((await t.js("document.getElementById('problem').textContent")) === `Line ${line}: 'zero' is not declared`, 'mistakes in a second file point to the right line');
+  }),
   riscv: () => session('riscv', 1440, 900, async t => {
     await t.js(`document.querySelector('[data-d=riscv]').click()`);
     await t.until(ready('text')); await t.until(`document.querySelector('#stage pre').textContent.includes('@@@@')`);

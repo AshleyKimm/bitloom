@@ -5,7 +5,10 @@ const mobile = matchMedia('(pointer: coarse)').matches;
 
 const DESIGNS = [
   { id: 'pong', name: 'Pong', files: { v: 'pong.v' } },
-  { id: 'riscv', name: 'RISC-V processor', files: { asm: 'mandel.s', v: 'riscv.v' } },
+  { id: 'snake', name: 'Snake', files: { asm: 'snake.s', v: 'console.v', lib: 'cpu.v' },
+    note: ['The chip is a processor running Snake, and it plays itself until you steer with the arrow keys.', 'The chip is a processor running Snake, and it plays itself until you steer.'],
+    pad: [['btn[0]', 'Up', 'ArrowUp', 'w'], ['btn[1]', 'Left', 'ArrowLeft', 'a'], ['btn[2]', 'Down', 'ArrowDown', 's'], ['btn[3]', 'Right', 'ArrowRight', 'd']] },
+  { id: 'riscv', name: 'RISC-V processor', files: { asm: 'mandel.s', v: 'riscv.v', lib: 'cpu.v' } },
   { id: 'counter', name: 'Counter', files: { v: 'counter.v' } },
 ];
 let design = DESIGNS[0], file = 'v', texts = {}, seq = 0, seed = 1, stale = false;
@@ -28,7 +31,7 @@ const WORDS = /\b(module|endmodule|input|output|wire|reg|integer|assign|always|i
 const V = new RegExp(`(\\/\\/.*|\\/\\*[\\s\\S]*?\\*\\/)|("[^"\\n]*")|${WORDS.source}|(\\b\\d*'s?[bdho][\\da-fxz_?]+|\\b\\d+\\b)`, 'gi');
 const S = /(#.*)|("[^"\n]*")|(^[ \t]*\w+:|\.\w+)|(\b0x[\da-f]+|-?\b\d+\b)/gim;
 function paint() {
-  const t = $('code').value, re = file === 'v' ? V : S;
+  const t = $('code').value, re = file === 'asm' ? S : V;
   let html = '', at = 0;
   for (const m of t.matchAll(re)) {
     const tag = m[1] ? 'i' : m[2] ? 's' : m[3] ? 'b' : 'u';
@@ -65,6 +68,10 @@ $('revert').onclick = () => { for (const [k, n] of Object.entries(design.files))
 function problem(p) {
   $('problem').hidden = !p;
   if (!p) return;
+  if (p.file === 'v' && texts.lib != null && p.line) {
+    const n = texts.lib.split('\n').length;
+    p = p.line > n ? { ...p, line: p.line - n } : { ...p, file: 'lib' };
+  }
   if (p.file && p.file !== file && texts[p.file] != null) open(p.file);
   $('problem').textContent = p.line ? `Line ${p.line}: ${p.msg}` : p.msg;
   const g = $('gutter').children[p.line - 1];
@@ -88,7 +95,8 @@ function build() {
   tape = null; $('scope').hidden = true; $('record').disabled = $('vcd').disabled = true;
   $('wavenote').textContent = 'Record to see every register, input and output, clock by clock.';
   stage(0); device('');
-  send('build', { id: ++seq, src: texts.v, asm: texts.asm, seed: seed++ });
+  // Library files go first, so the design's own module is the top one
+  send('build', { id: ++seq, src: texts.lib == null ? texts.v : texts.lib + '\n' + texts.v, asm: texts.asm, seed: seed++ });
 }
 $('build').onclick = build;
 const stage = n => [...$('steps').children].forEach((l, i) => l.className = i < n ? 'ok' : i === n ? 'on' : '');
@@ -147,6 +155,9 @@ function device(k) {
       PONG.map(([p, n], i) => `<button data-hold="${p}"${i > 1 ? ' hidden' : ''}>${n}</button>`).join('') +
       '<button data-toggle="btn[4]" aria-pressed="false">Two players</button><button data-hold="btn[5]">New game</button>';
     for (const [p, , key] of PONG) keymap[key] = p;
+  } else if (design.pad?.every(([p]) => report.inputs.includes(p))) {
+    $('keys').innerHTML = `<p>${design.note[+mobile]}</p>` + design.pad.map(([p, n]) => `<button data-hold="${p}">${n}</button>`).join('');
+    for (const [p, , ...keys] of design.pad) for (const k of keys) keymap[k] = p;
   } else {
     $('keys').innerHTML = report.inputs.map(p => `<button data-toggle="${esc(p)}" aria-pressed="false">${esc(p)}</button>`).join('');
   }
@@ -169,7 +180,7 @@ $('keys').onclick = e => {
 for (const type of ['keydown', 'keyup']) addEventListener(type, e => {
   const typing = e.target.matches('textarea, input'), key = e.key.length === 1 ? e.key.toLowerCase() : e.key, pin = keymap[key];
   if (type === 'keyup' ? !pin : (!pin || typing || e.repeat || e.ctrlKey || e.metaKey)) { if (pin && !typing && e.repeat) e.preventDefault(); return; }
-  if (key.startsWith('Arrow') && $('keys').querySelector('[data-toggle]')?.getAttribute('aria-pressed') !== 'true') return;
+  if (design.id === 'pong' && key.startsWith('Arrow') && $('keys').querySelector('[data-toggle]')?.getAttribute('aria-pressed') !== 'true') return;
   if (!typing) e.preventDefault();
   drive(pin, type === 'keydown');
 });

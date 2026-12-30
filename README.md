@@ -26,7 +26,9 @@ earlier step shows up as a broken design.
 
 ## Example designs
 - `pong.v`: Pong as pure logic, with no processor or frame buffer.
-- `riscv.v`: an RV32I processor. `mandel.s` runs on it, built by the included assembler.
+- `cpu.v`: an RV32I processor, used by the next two.
+- `console.v`: the processor plus a video circuit. It runs Snake (`snake.s`), written in assembly and built by the included assembler.
+- `riscv.v`: the processor with a text port. It runs `mandel.s`, which draws the Mandelbrot set.
 - `counter.v`: a small one to edit first.
 
 ## Carry chains
@@ -42,7 +44,8 @@ logic, because measurements showed chains only pay off from about 8 bits.
 | Pong | 691 | 644 | 69.0 MHz | 72.4 MHz |
 | Counter | 65 | 53 | 178.3 MHz | 228.8 MHz |
 
-One build each, with seed 1, from `tools/wasm-test.js`. Clock speeds vary by a
+One build each, with seed 1, measured with `tools/wasm-test.js` when chains were
+added; later changes to the designs shift the figures slightly. Clock speeds vary by a
 few MHz between seeds and use this project's invented delays.
 
 ## How it is tested
@@ -51,6 +54,7 @@ few MHz between seeds and use this project's invented delays.
 - **Proof**: every build can be proved equivalent to its elaborated source. The tests also break finished chips, one switch or truth-table bit at a time; whenever simulation from random states shows a difference, the prover must have rejected the chip.
 - **SAT solver**: 3,000 random formulas are compared with brute force.
 - **Processor**: random programs must print the same results on the core and on a separate instruction-set simulator.
+- **Snake**: the game plays itself for hundreds of moves while the test checks the rules from the picture alone.
 - **Generated code**: the WebAssembly must match the interpreter on every signal checked.
 - **Page**: headless Chrome builds each design, plays Pong and checks error messages.
 
@@ -63,6 +67,7 @@ rustup target add wasm32-unknown-unknown
 cargo build --release --lib --target wasm32-unknown-unknown
 node tools/bundle.js                 # writes web/dist/index.html
 cargo run --release -- build designs/pong.v --prove -o pong.blm
+cargo run --release -- build designs/cpu.v designs/console.v --asm designs/snake.s
 
 sh tools/check.sh                    # Rust tests
 node tools/wasm-test.js              # generated code

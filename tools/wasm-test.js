@@ -11,7 +11,8 @@ async function build(name, asm) {
   const b = await Bitloom.create(wasm);
   if (asm) { const r = b.assemble(read(asm)); if (r.error) throw new Error(r.error.msg); }
   const t = performance.now();
-  const s = b.synth(read(`designs/${name}.v`));
+  const lib = { riscv: 'cpu', console: 'cpu' }[name];
+  const s = b.synth((lib ? read(`designs/${lib}.v`) + '\n' : '') + read(`designs/${name}.v`));
   if (s.error) throw new Error(`${s.error.line}: ${s.error.msg}`);
   b.x.place_begin(1, 0.5);
   while (!b.placeStep().done);
@@ -59,6 +60,7 @@ async function compare(name, trace, asm, cycles = 60000) {
 const jobs = {
   counter: () => compare('counter', ['wrap', 'count[0]', 'count[5]', 'count[15]']),
   pong: () => compare('pong', ['rgb[0]', 'rgb[1]', 'rgb[2]', 'rgb[3]', 'rgb[4]', 'rgb[5]', 'de', 'vsync']),
+  console: () => compare('console', ['rgb[0]', 'rgb[1]', 'rgb[2]', 'rgb[3]', 'rgb[4]', 'rgb[5]', 'de', 'vsync'], 'designs/snake.s'),
   riscv: () => compare('riscv', ['tx_valid', ...Array.from({ length: 8 }, (_, i) => `tx_data[${i}]`), 'halted'], 'designs/mandel.s'),
 };
 (async () => { for (const k of process.argv[3] ? [process.argv[3]] : Object.keys(jobs)) await jobs[k](); })()

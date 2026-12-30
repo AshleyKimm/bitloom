@@ -12,12 +12,12 @@ Working notes for continuing development. Check each item with
 - SAT-based proof that the decoded bitstream equals the elaborated source
 - Waveform recorder with VCD copy
 - Carry chains, kept only where they measured better than plain logic
+- Snake in RISC-V assembly on a small video console
 - Browser app with live chip map
 
 ## Next, most valuable first
-1. **Snake or breakout written for the RISC-V core** with a frame buffer.
-2. Second-order quality: rewriting on the logic graph, better placer cooling.
-3. Benchmarks table over designs and seeds, recorded in the README.
+1. Second-order quality: rewriting on the logic graph, better placer cooling.
+2. Benchmarks table over designs and seeds, recorded in the README.
 
 ## Notes
 - A LUT's truth table is permuted in `bits.rs`; pin 0 of a carry cell is fixed.

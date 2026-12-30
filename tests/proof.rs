@@ -119,7 +119,7 @@ fn pong() {
 #[test]
 fn riscv() {
     let words = asm::assemble(include_str!("../designs/mandel.s")).unwrap();
-    check(include_str!("../designs/riscv.v"), &HashMap::from([("prog.hex".into(), asm::hex(&words))]), 6, 1500);
+    check(concat!(include_str!("../designs/riscv.v"), include_str!("../designs/cpu.v")), &HashMap::from([("prog.hex".into(), asm::hex(&words))]), 6, 1500);
 }
 #[test]
 fn multiplier() {
@@ -151,4 +151,11 @@ fn carry_chains() {
         30,
         3000,
     );
+}
+
+#[test]
+fn console() {
+    let words = asm::assemble(include_str!("../designs/snake.s")).unwrap();
+    let src = concat!(include_str!("../designs/console.v"), include_str!("../designs/cpu.v"));
+    check(src, &HashMap::from([("prog.hex".into(), asm::hex(&words))]), 6, 1500);
 }
