@@ -4,6 +4,9 @@ An FPGA toolchain written from scratch in Rust, with no dependencies. It
 compiles Verilog to a bitstream for a made-up FPGA, then simulates that FPGA
 from the bitstream alone, in the browser, fast enough to play a game on it.
 
+**Built with AI:** the code, tests and documentation were written by Claude
+(Anthropic's AI model), using Claude Code.
+
 **[Try it in your browser](https://ashleykimm.github.io/bitloom/)**. There is nothing to install.
 
 ![Pong running on the simulated chip. The Verilog source is on the left, the placed and wired chip with its slowest path highlighted is in the middle, and the game is on the right.](docs/pong.png)
