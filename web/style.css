@@ -44,7 +44,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) mi
 #stage { container-type: inline-size; }
 #device { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
 #stage canvas { width: 100%; display: block; image-rendering: pixelated; background: #000; border: 10px solid var(--ink); border-radius: 14px; }
-#stage pre { margin: 0; background: var(--ink); color: var(--lamp); border-radius: 14px; padding: 14px; height: 75cqi; overflow: auto; font: 2.3cqi/1.25 var(--code); font-stretch: 75%; }
+#stage pre { margin: 0; background: var(--ink); color: var(--lamp); border-radius: 14px; padding: 14px; height: 94cqi; overflow: auto; font: 2.3cqi/1.25 var(--code); font-stretch: 75%; }
 #stage dl { margin: 0; display: grid; gap: 14px; }
 #stage dt { font-weight: 700; } #stage dd { margin: 0; }
 .lamps { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }

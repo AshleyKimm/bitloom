@@ -1,10 +1,11 @@
 // Drives the bundled page in headless Chrome over the DevTools protocol.
 // usage: node tools/browser-test.js [scenario]   Screenshots go to target/shots.
+// Set BITLOOM_URL to test a hosted copy instead of web/dist.
 const { spawn } = require('child_process');
 const fs = require('fs'), path = require('path'), os = require('os');
 const shots = path.join(__dirname, '../target/shots');
 const chrome = process.env.CHROME || ['C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(fs.existsSync);
-const url = 'file:///' + path.join(__dirname, '../web/dist/index.html').replace(/\\/g, '/').replace(/^\//, '').replace(/ /g, '%20');
+const url = process.env.BITLOOM_URL || 'file:///' + path.join(__dirname, '../web/dist/index.html').replace(/\\/g, '/').replace(/^\//, '').replace(/ /g, '%20');
 const sleep = t => new Promise(r => setTimeout(r, t));
 fs.mkdirSync(shots, { recursive: true });
 
@@ -20,7 +21,7 @@ async function session(name, w, h, fn) {
     s.onmessage = e => { const m = JSON.parse(e.data); if (m.id) wait.get(m.id)(m); else if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text); };
     const cmd = (method, params = {}) => new Promise(r => { wait.set(++id, r); s.send(JSON.stringify({ id, method, params })); });
     const js = async x => { const r = (await cmd('Runtime.evaluate', { expression: x, returnByValue: true, awaitPromise: true })).result; if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception.description); return r.result.value; };
-    const until = async (x, t = 25000) => { const end = Date.now() + t; while (Date.now() < end) { if (await js(x)) return; await sleep(60); } throw new Error('timed out waiting for ' + x + '; page says ' + await js(`[pace.textContent, document.getElementById('problem').textContent].join(' | ')`)); };
+    const until = async (x, t = 60000) => { const end = Date.now() + t; while (Date.now() < end) { if (await js(x)) return; await sleep(60); } throw new Error('timed out waiting for ' + x + '; page says ' + await js(`[pace.textContent, document.getElementById('problem').textContent].join(' | ')`)); };
     const shot = async n => fs.writeFileSync(path.join(shots, `${n}.png`), Buffer.from((await cmd('Page.captureScreenshot')).result.data, 'base64'));
     const key = (type, k) => cmd('Input.dispatchKeyEvent', { type, key: k, text: type === 'keyDown' && k.length === 1 ? k : undefined });
     const check = (ok, what) => { if (!ok) throw new Error(what); console.log(`${name}: ${what}`); };
@@ -71,7 +72,9 @@ const tests = {
     await t.js(`document.querySelector('[data-d=riscv]').click()`);
     await t.until(ready('text')); await t.until(`document.querySelector('#stage pre').textContent.includes('@@@@')`);
     t.check((await t.js(`document.querySelector('#stage pre').textContent`)).startsWith('Hello from a RISC-V core'), 'processor prints its greeting');
-    t.check(await t.js(`(p => p.scrollWidth <= p.clientWidth)(document.querySelector('#stage pre'))`), 'text fits its panel'); await sleep(1500); console.log('riscv:', await t.js('pace.textContent')); await t.shot('riscv');
+    await t.until(`document.querySelector('#stage pre').textContent.includes('Done.')`);
+    t.check(await t.js(`(p => p.scrollWidth <= p.clientWidth && p.scrollHeight <= p.clientHeight)(document.querySelector('#stage pre'))`), 'finished picture fits its panel');
+    console.log('riscv:', await t.js('pace.textContent')); await t.shot('riscv');
   }),
   edit: () => session('edit', 1000, 800, async t => {
     await t.js(`document.querySelector('[data-d=counter]').click()`);

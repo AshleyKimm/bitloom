@@ -4,7 +4,17 @@ An FPGA toolchain written from scratch in Rust, with no dependencies. It
 compiles Verilog to a bitstream for a made-up FPGA, then simulates that FPGA
 from the bitstream alone, in the browser, fast enough to play a game on it.
 
-**Try it:** build it (below), then open `web/dist/index.html`. No server needed.
+**[Try it in your browser](https://ashleykimm.github.io/bitloom/)**. There is nothing to install.
+
+![Pong running on the simulated chip. The Verilog source is on the left, the placed and wired chip with its slowest path highlighted is in the middle, and the game is on the right.](docs/pong.png)
+
+| Snake, running on a RISC-V processor | The same processor drawing the Mandelbrot set |
+| --- | --- |
+| ![Snake beside the chip map of the processor that runs it](docs/snake.png) | ![Mandelbrot set drawn in text beside the chip map](docs/riscv.png) |
+
+Record any design to see its signals clock by clock:
+
+![Waveform viewer showing a counter going up by one each clock](docs/waves.png)
 
 ## What happens when you press Build
 
@@ -88,13 +98,13 @@ covered by the tests above rather than by the proof.
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo build --release --lib --target wasm32-unknown-unknown
-node tools/bundle.js                 # writes web/dist/index.html
+node tools/bundle.js                 # writes web/dist/index.html, which opens without a server
 cargo run --release -- build designs/pong.v --prove -o pong.blm
 cargo run --release -- build designs/cpu.v designs/console.v --asm designs/snake.s
 
 sh tools/check.sh                    # Rust tests
 node tools/wasm-test.js              # generated code
-node tools/browser-test.js           # needs Chrome
+node tools/browser-test.js           # needs Chrome; set BITLOOM_URL to test a hosted copy
 ```
 
 ## Limits
