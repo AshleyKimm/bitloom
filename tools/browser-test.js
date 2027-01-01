@@ -49,7 +49,15 @@ const tests = {
     await sleep(700); console.log('pong:', await t.js('pace.textContent'));
     t.check((await t.js('s3.textContent')).includes('match the source'), 'bitstream is proved equal to the source');
     t.check(await t.js('chip.clientHeight <= innerHeight'), 'chip map fits the window');
+    const fact = k => t.js(`document.getElementById('f-${k}').textContent`), state = () => t.js(`document.querySelector('#state b').textContent`);
+    t.check(await state() === 'Running' && +(await fact('cycles')).replace(/\D/g, '') > 0, 'status says Running and counts clocks');
+    const used = await t.js('({ c: bitloom.state().synth.cells, f: bitloom.state().synth.ffs })');
+    t.check((await fact('cells')).startsWith(`${used.c} of 1,`) && (await fact('ffs')).startsWith(`${used.f} of 1,`) && (await fact('clock')) === 'clk', `status shows space used (${await fact('cells')})`);
+    t.check((await fact('mhz')) === (await t.js('s4.textContent')).match(/\d+ MHz/)[0], 'status agrees with the build step on clock speed');
     await t.js('slow.click()'); await sleep(200); await t.shot('pong');
+    await t.js(`document.getElementById('status').scrollIntoView()`); await sleep(200); await t.shot('status');
+    await t.js(`document.getElementById('pause').click()`); await sleep(300); const c0 = await fact('cycles'); await sleep(300);
+    t.check(await state() === 'Paused' && c0 === await fact('cycles'), 'pausing shows Paused and the count stops');
   }),
   snake: () => session('snake', 1440, 900, async t => {
     await t.js(`document.querySelector('[data-d=snake]').click()`);
@@ -86,11 +94,14 @@ const tests = {
     t.check(wave.count.length === 256 && wave.count.every((v, i) => !i || v === wave.count[i - 1] + 1), 'recorded counter rises by one each clock');
     t.check((await t.js('bitloom.state().vcd')).includes('$var wire 16 '), 'VCD declares the 16-bit bus');
     t.check(!(await t.js(`document.getElementById('names').textContent`)).includes('\\n'), 'complete buses are not marked as partial');
+    await t.js(`code.value += '\\n'; code.oninput()`);
+    t.check((await t.js(`document.getElementById('state').textContent`)).includes('not built') && await t.js(`document.getElementById('f-saved').textContent`) === 'Saved in this browser', 'editing says the chip is out of date and the edit is saved');
     await t.js('waves.scrollIntoView()'); await sleep(200); await t.shot('waves');
     await t.js(`code.value = code.value.replace('count + 1', 'cuont + 1'); code.oninput(); document.getElementById('build').click()`);
     await t.until("!document.getElementById('problem').hidden");
     console.log('edit: page says', await t.js("document.getElementById('problem').textContent"));
     t.check((await t.js("document.getElementById('problem').textContent")) === "Line 12: 'cuont' is not declared", 'mistakes are reported with their line');
+    t.check(await t.js(`document.querySelector('#state b').textContent`) === 'Needs a fix', 'status reports a mistake');
     await t.shot('error');
     await t.js('revert.click()'); await t.until(ready('pins')); t.check(await t.js("document.getElementById('problem').hidden && revert.hidden"), 'undoing edits builds again');
   }),
@@ -103,6 +114,7 @@ const tests = {
     await t.shot('starts');
     await start('');
     t.check(await t.js(`${src} === '' && !document.getElementById('editor').hidden && !!document.getElementById('guide')`), 'blank opens an empty editor with a guide');
+    t.check(await t.js(`document.querySelector('#state b').textContent`) === 'Not built yet' && await t.js(`document.getElementById('f-cells').textContent`) === '–', 'a blank design has nothing to report');
     await sleep(300); await t.shot('blank');
     await t.js(`document.getElementById('build').click()`); await t.until(`!document.getElementById('problem').hidden`);
     t.check((await text('problem')).includes('no modules found'), 'building an empty file explains the problem');
@@ -128,8 +140,9 @@ const tests = {
     t.check(true, 'the right arrow moves the box in the screen starter'); await t.shot('screen');
     await over(); await start('start-text.v'); await t.until(ready('text') + ` && document.querySelector('#stage pre').textContent.includes('\\n')`);
     t.check((await t.js(`document.querySelector('#stage pre').textContent`)) === 'Hello from my chip!\n', 'text starter prints its message');
+    await t.until(`document.querySelector('#state b').textContent === 'Finished'`);
     t.check(await t.js(`document.getElementById('notes').hidden`), 'starters build without warnings');
   }),
-  phone: () => session('phone', 390, 844, async t => { await t.until(ready('video')); await sleep(800); await t.shot('phone'); }),
+  phone: () => session('phone', 390, 844, async t => { await t.until(ready('video')); await sleep(800); await t.shot('phone'); await t.js(`document.getElementById('status').scrollIntoView()`); await sleep(200); await t.shot('phone-status'); }),
 };
 Promise.allSettled(Object.entries(tests).filter(([n]) => !process.argv[2] || n === process.argv[2]).map(async ([n, f]) => { try { await f(); } catch (e) { console.error(`${n} FAILED: ${e.message}`); process.exitCode = 1; } }));

@@ -18,6 +18,7 @@ Working notes for continuing development. Check each item with
 - Browser app with live chip map
 - "Your own" tab: blank file or starters, with compiler warnings shown
 - Strings as values
+- Live status badge and chip status section
 
 ## Next
 Nothing planned. Everything above is built and tested.

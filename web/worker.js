@@ -49,7 +49,7 @@ async function build({ id, src, asm, seed }) {
       const r = b.placeStep(); done = r.done;
       if (done || performance.now() - sent > 30) {
         sent = performance.now();
-        say('place', { sites: r.sites, wire: r.wire, period: r.period, size, done });
+        say('place', { sites: r.sites, wire: r.wire, period: r.period, size, cap: [0, 1, 2].map(k => b.x.capacity(size, k)), done });
         await later();
         if (id !== job) return;
       }

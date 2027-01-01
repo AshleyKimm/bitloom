@@ -15,6 +15,10 @@ from the bitstream alone, in the browser, fast enough to play a game on it.
 | --- | --- |
 | ![Snake beside the chip map of the processor that runs it](docs/snake.png) | ![Mandelbrot set drawn in text beside the chip map](docs/riscv.png) |
 
+The page reports what the chip is doing, how full it is and what limits its speed:
+
+![Chip status: running state, space used, slowest path and build details](docs/status.png)
+
 Record any design to see its signals clock by clock:
 
 ![Waveform viewer showing a counter going up by one each clock](docs/waves.png)

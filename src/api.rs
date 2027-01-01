@@ -254,6 +254,13 @@ pub extern "C" fn finish() {
     });
 }
 
+/// How many logic cells (0), block RAMs (1) or pins (2) a device holds.
+#[no_mangle]
+pub extern "C" fn capacity(size: usize, what: u32) -> usize {
+    let (logic, rams, pads) = Arch::capacity(size);
+    [logic, rams, pads][what as usize]
+}
+
 /// Proves the device built by `finish` equivalent to the source. Call it
 /// before simulating, while registers still hold their initial values.
 #[no_mangle]

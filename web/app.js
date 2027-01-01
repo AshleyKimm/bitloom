@@ -29,6 +29,53 @@ const store = {
 };
 const esc = s => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
+// ---- Status ----
+// phase: idle, a build step, ready or problem. now: the latest from the simulator.
+let phase = 'idle', now = null, cap = null, took = 0, proved = 0;
+const FACTS = [
+  ['Now', { state: 'State', cycles: 'Clock cycles run', rate: 'Simulation speed', code: 'Code', saved: 'Edits' }],
+  ['Space used', { cells: 'Logic cells', ffs: 'Flip-flops', rams: 'Memories', pads: 'Pins' }],
+  ['Speed', { mhz: 'Top clock speed', path: 'Slowest path', from: 'Starts at', to: 'Ends at', depth: 'Lookup tables in a row' }],
+  ['Build', { top: 'Top module', clock: 'Clock signal', grid: 'Chip size', bytes: 'Bitstream', proof: 'Proved correct', warn: 'Warnings', took: 'Build time' }],
+];
+$('facts').innerHTML = FACTS.map(([t, rows]) => `<div><h3>${t}</h3><dl>${Object.entries(rows).map(([k, n]) =>
+  `<div><dt>${n}</dt><dd id="f-${k}"></dd>${t === 'Space used' ? '<div class="bar" aria-hidden="true"><i></i></div>' : ''}</div>`).join('')}</dl></div>`).join('');
+const put = (e, t) => { if (e.textContent !== t) e.textContent = t; };
+function status() {
+  const on = phase === 'ready';
+  const [s, name] = phase === 'idle' ? ['', 'Not built yet'] : phase === 'problem' ? ['bad', 'Needs a fix'] : !on ? ['busy', phase]
+    : now?.halted ? ['done', 'Finished'] : paused ? ['done', 'Paused'] : ['run', 'Running'];
+  const changed = stale && phase !== 'idle', own = design.own, n = design.files[file];
+  $('state').dataset.s = s;
+  put($('state').children[1], name);
+  put($('state').children[2], changed ? 'Your latest edits are not built yet.' : '');
+  const fact = (k, t) => put($('f-' + k), t ?? '–');
+  fact('state', name);
+  fact('cycles', on && now ? num(now.cycles) : null);
+  fact('rate', !on || !now ? null : now.halted || paused ? 'Stopped' : kind === 'pins' ? $('hz').textContent : `${speed.toFixed(2)} MHz`);
+  const lines = texts[file] ? texts[file].trimEnd().split('\n').length : 0;
+  fact('code', `${n}, ${num(lines)} line${lines === 1 ? '' : 's'}`);
+  const kept = store.get(n);
+  fact('saved', texts[file] === A.src[n] || (own && !texts[file]) ? 'None' : kept === texts[file] ? 'Saved in this browser' : 'Not saved');
+  const pads = synth?.kinds.filter(k => k > 2).length;
+  [['cells', synth?.cells, 0], ['ffs', synth?.ffs, 0], ['rams', synth?.rams, 1], ['pads', pads, 2]].forEach(([k, v, c]) => {
+    const all = synth && cap ? cap[c] : 0;
+    fact(k, all ? `${num(v)} of ${num(all)} (${v && v / all < 0.01 ? 'under 1' : Math.round(v / all * 100)}%)` : null);
+    $('f-' + k).nextElementSibling.firstChild.style.width = all ? `${Math.min(100, v / all * 100)}%` : 0;
+  });
+  const p = report?.path, cell = c => synth.names[c[0]] || 'unnamed logic';
+  fact('mhz', report && `${(1000 / report.period).toFixed(0)} MHz`);
+  fact('path', report && `${report.period.toFixed(1)} ns, ${p.length} cells`);
+  fact('from', p?.length ? cell(p[0]) : null); fact('to', p?.length ? cell(p.at(-1)) : null);
+  fact('depth', synth && num(synth.depth));
+  fact('top', synth?.top); fact('clock', synth && (synth.clock ?? 'None'));
+  fact('grid', synth && `${size}×${size} tiles`);
+  fact('bytes', report && `${num(report.bits.length / 2)} bytes`);
+  fact('proof', report && `${num(proved)} of ${num(proved)} functions`);
+  fact('warn', synth && num(synth.warnings.length));
+  fact('took', report && ms(took));
+}
+
 // ---- Worker ----
 const worker = new Worker(URL.createObjectURL(new Blob([A.worker], { type: 'text/javascript' })));
 const raw = Uint8Array.from(atob(A.wasm), c => c.charCodeAt(0));
@@ -62,6 +109,7 @@ function edited() {
   $('over').hidden = !design.own || !$('starts').hidden;
   $('revert').hidden = design.own || Object.entries(design.files).every(([k, n]) => texts[k] === A.src[n]);
   $('build').textContent = idle ? 'Build chip' : stale ? 'Build my changes' : 'Build again';
+  status();
 }
 $('files').onclick = e => e.target.dataset.f && open(e.target.dataset.f);
 $('code').oninput = () => {
@@ -103,7 +151,7 @@ $('starts').onclick = e => {
 };
 // Nothing built yet: explain how a chip's pins become something to look at
 function rest() {
-  idle = true; clear(); send('stop', { id: ++seq }); stage(-1); edited();
+  idle = true; phase = 'idle'; clear(); send('stop', { id: ++seq }); stage(-1); edited();
   $('stage').innerHTML = `<dl id="guide">
     <dt>Lights and switches</dt><dd>Every output is shown as lights and every input as a switch.</dd>
     <dt>A screen</dt><dd>Name your outputs <code>rgb[5:0]</code>, <code>de</code> and <code>vsync</code>. An input <code>btn[3:0]</code> follows the arrow keys.</dd>
@@ -140,7 +188,7 @@ function choose(id) {
   if (texts.v == null) pick(true);
 }
 function clear() {
-  $('notes').hidden = true;
+  $('notes').hidden = true; now = cap = null; speed = 0;
   synth = report = sites = wires = vals = prev = heat = null; hover = -1;
   ['s0', 's1', 's2', 's3', 's4'].forEach(i => $(i).textContent = '');
   tape = null; $('scope').hidden = true; $('record').disabled = $('vcd').disabled = true;
@@ -148,7 +196,7 @@ function clear() {
   device('');
 }
 function build() {
-  stale = idle = false; problem(null); edited(); clear(); stage(0);
+  stale = idle = false; problem(null); clear(); stage(0); phase = 'Synthesising'; edited();
   // Library files go first, so the design's own module is the top one
   send('build', { id: ++seq, src: texts.lib == null ? texts.v : texts.lib + '\n' + texts.v, asm: texts.asm, seed: seed++ });
 }
@@ -159,31 +207,31 @@ const num = n => n.toLocaleString('en');
 
 worker.onmessage = ({ data: m }) => {
   if (m.id !== seq) return;
-  if (m.t === 'error' || m.t === 'fail') { problem(m); stage(-1); $('pace').textContent = 'Fix the problem in the source, then build again.'; }
+  if (m.t === 'error' || m.t === 'fail') { phase = 'problem'; problem(m); stage(-1); $('pace').textContent = 'Fix the problem in the source, then build again.'; }
   else if (m.t === 'synth') {
-    synth = m.s; size = synth.size; view = null; stage(1);
+    synth = m.s; size = synth.size; view = null; stage(1); phase = 'Placing'; took = m.ms;
     // With a library file in front, the line numbers in warnings would be off
     $('notes').hidden = !synth.warnings.length || texts.lib != null;
     $('notes').textContent = synth.warnings.map(w => w[0].toUpperCase() + w.slice(1) + '.').join('\n');
     $('s0').textContent = `${num(synth.luts)} lookup tables, ${num(synth.ffs)} flip-flops${synth.rams ? `, ${synth.rams} memories` : ''}. ${ms(m.ms)}`;
   } else if (m.t === 'place') {
     if (m.size !== size) { size = m.size; view = null; }
-    sites = m.sites; wires = null; if (m.done) stage(2);
+    sites = m.sites; wires = null; cap = m.cap; phase = m.done ? 'Routing' : 'Placing'; if (m.done) stage(2);
     $('s1').textContent = `${num(synth.cells)} cells on a ${size}×${size} grid, ${num(Math.round(m.wire))} wire units`;
   } else if (m.t === 'route') {
     wires = m.wires;
     $('s2').textContent = m.over ? `Pass ${m.round}: ${num(m.over)} wires contested` : `Every wire has one owner after ${m.round} passes`;
-  } else if (m.t === 'proving') stage(3);
+  } else if (m.t === 'proving') { stage(3); phase = 'Proving'; }
   else if (m.t === 'ready') {
-    report = m.f; kind = m.kind; stage(5);
+    report = m.f; kind = m.kind; stage(5); phase = 'ready'; proved = m.proof.functions; took += m.ms.place + m.ms.route + m.ms.prove;
     $('s1').textContent += `. ${ms(m.ms.place)}`; $('s2').textContent += `. ${ms(m.ms.route)}`;
     $('s3').textContent = `All ${num(m.proof.functions)} functions match the source. ${ms(m.ms.prove)}`;
     $('s4').textContent = `${num(report.bits.length / 2)} bytes. Real hardware with these delays could reach ${(1000 / report.period).toFixed(0)} MHz`;
     device(kind); probes(); $('record').disabled = false;
   } else if (m.t === 'cleared') { if (kind === 'text') term.textContent = ''; }
   else if (m.t === 'waves') { tape = m; showWaves(); return; }
-  else if (m.t === 'sim') live(m);
-  draw();
+  else if (m.t === 'sim') { now = m; live(m); }
+  status(); draw();
 };
 
 // ---- Outputs and controls ----
@@ -242,7 +290,7 @@ for (const type of ['keydown', 'keyup']) addEventListener(type, e => {
   if (!typing) e.preventDefault();
   drive(pin, type === 'keydown');
 });
-$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Resume' : 'Pause'; send('pause', { on: paused }); };
+$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Resume' : 'Pause'; send('pause', { on: paused }); status(); };
 $('step').onclick = () => { paused = true; $('pause').textContent = 'Resume'; send('step'); };
 $('reset').onclick = () => { paused = false; $('pause').textContent = 'Pause'; send('pause', { on: false }); send('reset'); };
 $('rate').oninput = () => {
