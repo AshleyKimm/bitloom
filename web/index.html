@@ -21,8 +21,19 @@
     <div class="bar">
       <div id="files" role="tablist"></div>
       <button id="revert" class="quiet" hidden>Undo my edits</button>
-      <button id="over" class="quiet" hidden>Start over</button>
     </div>
+    <div class="bar" id="tasks" hidden>
+      <button id="add" class="quiet">New file</button>
+      <button id="rename" class="quiet">Rename</button>
+      <button id="remove" class="quiet">Delete</button>
+      <button id="over" class="quiet">Start over</button>
+    </div>
+    <form class="bar" id="ask" hidden>
+      <label><span></span> <input autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40"></label>
+      <button id="yes"></button>
+      <button type="button" id="no">Cancel</button>
+      <p role="alert" hidden></p>
+    </form>
     <div id="starts" hidden></div>
     <div id="editor">
       <pre id="gutter" aria-hidden="true"></pre>

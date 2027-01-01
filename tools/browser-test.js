@@ -110,7 +110,7 @@ const tests = {
     const start = f => t.js(`document.querySelector('[data-start="${f}"]').click()`), over = () => t.js('over.click()');
     const type = s => t.js(`code.value = ${JSON.stringify(s)}; code.oninput(); document.getElementById('build').click()`);
     await t.js(`document.querySelector('[data-d=own]').click()`);
-    t.check(await t.js(`document.querySelectorAll('#starts [data-start]').length === 4 && !document.querySelector('[data-keep]')`), 'the first visit offers blank and three starters');
+    t.check(await t.js(`document.querySelectorAll('#starts [data-start]').length === 5 && !document.querySelector('[data-keep]')`), 'the first visit offers blank and four starters');
     await t.shot('starts');
     await start('');
     t.check(await t.js(`${src} === '' && !document.getElementById('editor').hidden && !!document.getElementById('guide')`), 'blank opens an empty editor with a guide');
@@ -124,7 +124,7 @@ const tests = {
     await t.js(`document.querySelector('[data-toggle=a]').click()`); await t.until(`document.querySelectorAll('.lamps i.on').length === 1`);
     t.check(true, 'typed code runs: flipping a switch lights the lamp'); await t.shot('typed');
     await t.js(`document.querySelector('[data-d=counter]').click()`); await t.until(ready('pins'));
-    t.check(await t.js('over.hidden'), 'examples do not offer to start over');
+    t.check(await t.js('tasks.hidden'), 'examples do not offer file changes');
     await t.js(`document.querySelector('[data-d=own]').click()`); await t.until(ready('pins'));
     t.check((await t.js(src)).startsWith('module mine'), 'typed code is still there after visiting an example');
     await over(); t.check(await t.js(`!!document.querySelector('[data-keep]')`), 'starting over warns before replacing code');
@@ -142,6 +142,44 @@ const tests = {
     t.check((await t.js(`document.querySelector('#stage pre').textContent`)) === 'Hello from my chip!\n', 'text starter prints its message');
     await t.until(`document.querySelector('#state b').textContent === 'Finished'`);
     t.check(await t.js(`document.getElementById('notes').hidden`), 'starters build without warnings');
+  }),
+  files: () => session('files', 1440, 900, async t => {
+    const src = `document.getElementById('code').value`, top = n => `bitloom.state().synth?.top === '${n}'`;
+    const click = s => t.js(`document.querySelector('${s}').click()`), tabs = () => t.js(`[...document.querySelectorAll('#files button')].map(b => b.textContent + (b.getAttribute('aria-selected') === 'true' ? '*' : '')).join(' ')`);
+    const type = s => t.js(`code.value = ${JSON.stringify(s)}; code.oninput()`), go = () => click('#build');
+    const name = s => t.js(`document.querySelector('#ask input').value = ${JSON.stringify(s)}; document.querySelector('#yes').click()`);
+    const show = id => t.js(`document.getElementById('${id}').textContent`), is = async (want, what) => { const got = await tabs(); t.check(got === want, `${what} (${got})`); };
+    // Code saved by the first version, which had a single file
+    await t.js(`localStorage.setItem('bitloom.yours.v', 'module old(input a, output y); assign y = a; endmodule')`);
+    await click('[data-d=own]'); await t.until(ready('pins') + ' && ' + top('old'));
+    await is('main.v*', 'code saved before this feature is kept');
+    await click('#over'); await click('[data-start="start-parts.v"]'); await t.until(ready('pins') + ' && ' + top('scoreboard'));
+    await is('main.v* digit.v', 'the two-file starter opens both files');
+    await t.until(`document.querySelector('#stage').textContent.match(/tens = [1-9]/)`); t.check(true, 'modules in different files work together');
+    await t.shot('files');
+    await click('#add'); await name('digit'); t.check((await show('ask')).includes('already a file called digit.v'), 'a name can only be used once');
+    await name('a/b'); t.check((await show('ask')).includes('Use letters'), 'odd names are refused');
+    await t.shot('naming'); await name('flip');
+    await is('main.v digit.v flip.v*', 'new file is created and opened');
+    await type('\n\nmodule flip(input a, output y, output spare);\n  assign y = ~a;\nendmodule');
+    await click('[data-f=v]');
+    await type('module both(input clk, input a, output y, output [3:0] n);\n  wire w, s;\n  flip f(.a(a), .y(y), .spare(s));\n  digit d(.clk(clk), .step(s), .value(n), .wrap(w));\nendmodule');
+    await go(); await t.until(ready('pins') + ' && ' + top('both'));
+    t.check((await show('notes')).includes("flip.v line 3"), `warnings name the file (${await show('notes')})`);
+    await click('[data-f=f1]'); await t.js(`code.value = code.value.replace('value == 9', 'valeu == 9'); code.oninput()`); await click('[data-f=f2]'); await go();
+    await t.until(`!document.getElementById('problem').hidden`);
+    await is('main.v digit.v* flip.v', 'a mistake opens the file it is in');
+    t.check((await show('problem')) === "Line 8: 'valeu' is not declared", `and points to the right line (${await show('problem')})`);
+    await t.js(`code.value = code.value.replace('valeu', 'value'); code.oninput()`);
+    await click('[data-f=f2]'); await click('#rename'); await name('invert.v'); await is('main.v digit.v invert.v*', 'files can be renamed');
+    await click('[data-d=counter]'); await t.until(ready('pins') + ' && ' + top('counter'));
+    await t.js('location.reload()'); await sleep(500); await t.until('!!window.bitloom');
+    await click('[data-d=own]'); await t.until(ready('pins') + ' && ' + top('both'));
+    await is('main.v* digit.v invert.v', 'every file is still there after reloading the page');
+    t.check(await t.js('remove.hidden'), 'the main file cannot be deleted');
+    await click('[data-f=f2]'); await click('#remove'); await click('#no'); await is('main.v digit.v invert.v*', 'cancelling a delete keeps the file');
+    await click('#remove'); await click('#yes'); await is('main.v* digit.v', 'deleting removes the file');
+    await go(); await t.until(`!document.getElementById('problem').hidden`); t.check((await show('problem')).includes("'flip' is not defined"), 'a missing module is explained');
   }),
   phone: () => session('phone', 390, 844, async t => { await t.until(ready('video')); await sleep(800); await t.shot('phone'); await t.js(`document.getElementById('status').scrollIntoView()`); await sleep(200); await t.shot('phone-status'); }),
 };

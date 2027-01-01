@@ -17,6 +17,7 @@ Working notes for continuing development. Check each item with
 - `bench` command and a benchmark table in the README
 - Browser app with live chip map
 - "Your own" tab: blank file or starters, with compiler warnings shown
+- Several files in "Your own", with errors and warnings traced to the right one
 - Strings as values
 - Live status badge and chip status section
 

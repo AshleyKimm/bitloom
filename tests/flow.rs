@@ -124,7 +124,7 @@ fn strings_are_numbers() {
 /// The starters offered by "Your own" must compile cleanly and work.
 #[test]
 fn starters() {
-    for src in [include_str!("../designs/start-lights.v"), include_str!("../designs/start-screen.v"), include_str!("../designs/start-text.v")] {
+    for src in [include_str!("../designs/start-lights.v"), include_str!("../designs/start-screen.v"), include_str!("../designs/start-text.v"), concat!(include_str!("../designs/digit.v"), include_str!("../designs/start-parts.v"))] {
         assert_eq!(front(src).0.warnings, Vec::<String>::new());
         cosim(src, 11, 30_000);
     }

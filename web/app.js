@@ -10,15 +10,17 @@ const DESIGNS = [
     pad: [['btn[0]', 'Up', 'ArrowUp', 'w'], ['btn[1]', 'Left', 'ArrowLeft', 'a'], ['btn[2]', 'Down', 'ArrowDown', 's'], ['btn[3]', 'Right', 'ArrowRight', 'd']] },
   { id: 'riscv', name: 'RISC-V processor', files: { asm: 'mandel.s', v: 'riscv.v', lib: 'cpu.v' } },
   { id: 'counter', name: 'Counter', files: { v: 'counter.v' } },
-  { id: 'own', name: 'Your own', own: true, files: { v: 'yours.v' },
+  { id: 'own', name: 'Your own', own: true, files: { v: 'main.v' },
     note: ['Steer with the arrow keys. If they move the text cursor instead, click outside the code.', 'Hold a button to steer.'],
     pad: [['btn[0]', 'Up', 'ArrowUp', 'w'], ['btn[1]', 'Left', 'ArrowLeft', 'a'], ['btn[2]', 'Down', 'ArrowDown', 's'], ['btn[3]', 'Right', 'ArrowRight', 'd']] },
 ];
 const STARTS = [
+  // starting file, name, what it is, files that go with it
   ['', 'Blank', 'An empty file. Write everything yourself.'],
   ['start-lights.v', 'Lights and switches', 'A light that runs along a row. The best place to begin.'],
   ['start-screen.v', 'Screen and arrow keys', 'A box you can steer, ready to turn into a game.'],
   ['start-text.v', 'Text printer', 'Prints a message one character at a time.'],
+  ['start-parts.v', 'Two files', 'A two-digit counter built from a smaller module.', ['digit.v']],
 ];
 let design = DESIGNS[0], file = 'v', texts = {}, seq = 0, seed = 1, stale = false, idle = false;
 let synth = null, report = null, sites = null, wires = null, size = 0, vals = null, prev = null, heat = null, kind = '';
@@ -27,6 +29,25 @@ const store = {
   get(k) { try { return localStorage.getItem('bitloom.' + k); } catch { return null; } },
   set(k, v) { try { v == null ? localStorage.removeItem('bitloom.' + k) : localStorage.setItem('bitloom.' + k, v); } catch { /* private mode */ } },
 };
+// Your own files: [id, name, text] for each, with the main file first under 'v'
+function loadOwn() {
+  let list = null;
+  try { list = JSON.parse(store.get('own')); } catch { /* damaged: treat as new */ }
+  // Saved before there could be several files
+  if (!Array.isArray(list) || list[0]?.[0] !== 'v') { const old = store.get('yours.v'); list = old == null ? [] : [['v', 'main.v', old]]; }
+  return list;
+}
+const ownList = () => Object.entries(design.files).map(([k, n]) => [k, n, texts[k]]);
+let savedOwn = true;
+function saveOwn() { const s = JSON.stringify(ownList()); store.set('own', s); savedOwn = store.get('own') === s; }
+// Verilog files in the order they are built. The main one goes last, because
+// the last module that no other module uses becomes the top.
+const order = () => [...Object.keys(design.files).filter(k => k !== 'v' && k !== 'asm'), 'v'];
+// Line n of the joined source, as a file and a line in it
+function locate(n) {
+  for (const k of order()) { const c = texts[k].split('\n').length; if (n <= c) return [k, n]; n -= c; }
+  return ['v', null];
+}
 const esc = s => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
 // ---- Status ----
@@ -45,7 +66,7 @@ function status() {
   const on = phase === 'ready';
   const [s, name] = phase === 'idle' ? ['', 'Not built yet'] : phase === 'problem' ? ['bad', 'Needs a fix'] : !on ? ['busy', phase]
     : now?.halted ? ['done', 'Finished'] : paused ? ['done', 'Paused'] : ['run', 'Running'];
-  const changed = stale && phase !== 'idle', own = design.own, n = design.files[file];
+  const changed = stale && phase !== 'idle', own = design.own, names = Object.keys(design.files), n = design.files[file];
   $('state').dataset.s = s;
   put($('state').children[1], name);
   put($('state').children[2], changed ? 'Your latest edits are not built yet.' : '');
@@ -53,10 +74,11 @@ function status() {
   fact('state', name);
   fact('cycles', on && now ? num(now.cycles) : null);
   fact('rate', !on || !now ? null : now.halted || paused ? 'Stopped' : kind === 'pins' ? $('hz').textContent : `${speed.toFixed(2)} MHz`);
-  const lines = texts[file] ? texts[file].trimEnd().split('\n').length : 0;
-  fact('code', `${n}, ${num(lines)} line${lines === 1 ? '' : 's'}`);
-  const kept = store.get(n);
-  fact('saved', texts[file] === A.src[n] || (own && !texts[file]) ? 'None' : kept === texts[file] ? 'Saved in this browser' : 'Not saved');
+  const lines = names.reduce((t, k) => t + (texts[k] ? texts[k].trimEnd().split('\n').length : 0), 0);
+  fact('code', `${names.length > 1 ? `${names.length} files` : n}, ${num(lines)} line${lines === 1 ? '' : 's'}`);
+  const edits = own ? names.some(k => texts[k]) : names.some(k => texts[k] !== A.src[design.files[k]]);
+  const kept = own ? savedOwn : names.every(k => texts[k] === (store.get(design.files[k]) ?? A.src[design.files[k]]));
+  fact('saved', !edits ? 'None' : kept ? 'Saved in this browser' : 'Not saved');
   const pads = synth?.kinds.filter(k => k > 2).length;
   [['cells', synth?.cells, 0], ['ffs', synth?.ffs, 0], ['rams', synth?.rams, 1], ['pads', pads, 2]].forEach(([k, v, c]) => {
     const all = synth && cap ? cap[c] : 0;
@@ -100,13 +122,13 @@ function paint() {
 function open(f) {
   file = f;
   $('code').value = texts[f];
-  $('files').innerHTML = Object.entries(design.files).map(([k, n]) => `<button role="tab" data-f="${k}" aria-selected="${k === f}">${n}</button>`).join('');
-  $('code').placeholder = design.own ? 'module my_chip (\n    input  wire clk,\n    ...' : '';
+  $('files').innerHTML = Object.entries(design.files).map(([k, n]) => `<button role="tab" data-f="${k}" aria-selected="${k === f}">${esc(n)}</button>`).join('');
+  $('code').placeholder = design.own ? `module ${f === 'v' ? 'my_chip' : design.files[f].replace(/\.\w+$/, '').replace(/\W/g, '_')} (\n    input  wire clk,\n    ...` : '';
+  ask();
   paint(); edited();
   $('editor').scrollTo(0, 0);
 }
 function edited() {
-  $('over').hidden = !design.own || !$('starts').hidden;
   $('revert').hidden = design.own || Object.entries(design.files).every(([k, n]) => texts[k] === A.src[n]);
   $('build').textContent = idle ? 'Build chip' : stale ? 'Build my changes' : 'Build again';
   status();
@@ -114,7 +136,8 @@ function edited() {
 $('files').onclick = e => e.target.dataset.f && open(e.target.dataset.f);
 $('code').oninput = () => {
   texts[file] = $('code').value; stale = true;
-  store.set(design.files[file], texts[file] === A.src[design.files[file]] ? null : texts[file]);
+  if (design.own) saveOwn();
+  else store.set(design.files[file], texts[file] === A.src[design.files[file]] ? null : texts[file]);
   problem(null); paint(); edited();
 };
 $('code').onkeydown = e => {
@@ -125,23 +148,69 @@ $('code').onkeydown = e => {
 };
 $('revert').onclick = () => { for (const [k, n] of Object.entries(design.files)) { texts[k] = A.src[n]; store.set(n, null); } stale = true; problem(null); open(file); build(); };
 // ---- Writing your own ----
+// Asks for a file name, or for a yes, in place of the row of file buttons
+let answer = null;
+function ask(label, button, value, done) {
+  answer = done;
+  const on = !!done, [p, box] = [$('ask').querySelector('p'), $('ask').querySelector('input')];
+  $('ask').hidden = !on; $('tasks').hidden = on || !design.own || !$('starts').hidden;
+  $('remove').hidden = file === 'v';
+  p.hidden = true;
+  if (!on) return;
+  $('ask').querySelector('span').textContent = label; $('yes').textContent = button;
+  box.hidden = value == null; box.value = value ?? '';
+  if (value == null) $('no').focus(); else { box.focus(); box.setSelectionRange(0, value.replace(/\.\w+$/, '').length); }
+}
+$('ask').onsubmit = e => {
+  e.preventDefault();
+  const why = answer($('ask').querySelector('input').value.trim()), p = $('ask').querySelector('p');
+  if (why) { p.textContent = why; p.hidden = false; }
+};
+$('no').onclick = () => { ask(); $('code').focus(); };
+$('ask').onkeydown = e => { if (e.key === 'Escape') $('no').onclick(); };
+// Returns [name] or [, what is wrong with it]
+function named(s, self) {
+  if (!s) return [, 'Type a name for the file.'];
+  if (!/\.\w+$/.test(s)) s += '.v';
+  if (!/^[\w-][\w.-]*\.v$/i.test(s)) return [, 'Use letters, numbers, - and _, ending in .v'];
+  if (Object.entries(design.files).some(([k, n]) => k !== self && n.toLowerCase() === s.toLowerCase())) return [, `There is already a file called ${s}.`];
+  return [s];
+}
+$('add').onclick = () => ask('Name', 'Create', 'part.v', s => {
+  const [n, why] = named(s); if (why) return why;
+  let i = 1; while (design.files['f' + i]) i++;
+  design.files['f' + i] = n; texts['f' + i] = ''; stale = true;
+  saveOwn(); open('f' + i); $('code').focus();
+});
+$('rename').onclick = () => ask('Name', 'Rename', design.files[file], s => {
+  const [n, why] = named(s, file); if (why) return why;
+  design.files[file] = n; saveOwn(); open(file); $('code').focus();
+});
+$('remove').onclick = () => ask(`Delete ${design.files[file]}? This can't be undone.`, 'Delete', null, () => {
+  delete design.files[file]; delete texts[file]; stale = true;
+  problem(null); saveOwn(); open('v');
+});
 $('over').onclick = () => pick(true);
 function pick(on) {
   $('starts').hidden = !on;
   $('editor').hidden = $('build').hidden = on;
   if (on) {
-    const mine = (texts.v ?? '').trim() && !STARTS.some(([f]) => f && texts.v === A.src[f]);
-    $('starts').innerHTML = `<h2>Make your own chip</h2><p>${mine ? 'Choosing one of these replaces the code you have now.' : 'Pick something to start from. Your code is saved in this browser.'}</p>` +
-      (mine ? '<button data-keep><b>Keep my code</b>Go back to the editor.</button>' : '') +
+    const known = Object.values(A.src), mine = Object.values(texts).some(t => t?.trim() && !known.includes(t));
+    $('starts').innerHTML = `<h2>Make your own chip</h2><p>${mine ? 'Choosing one of these replaces all the files you have now.' : 'Pick something to start from. Your code is saved in this browser.'}</p>` +
+      (mine ? '<button data-keep><b>Keep my files</b>Go back to the editor.</button>' : '') +
       STARTS.map(([f, n, what]) => `<button data-start="${f}"><b>${n}</b>${what}</button>`).join('');
     problem(null); $('notes').hidden = true;
   }
-  edited();
+  $('files').hidden = on; ask(); edited();
 }
 $('starts').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   const f = b.dataset.start;
-  if (f != null) { texts.v = f ? A.src[f] : ''; store.set('yours.v', texts.v); stale = false; }
+  if (f != null) {
+    design.files = { v: 'main.v' }; texts = { v: f ? A.src[f] : '' };
+    (STARTS.find(s => s[0] === f)[3] ?? []).forEach((n, i) => { design.files['f' + (i + 1)] = n; texts['f' + (i + 1)] = A.src[n]; });
+    saveOwn(); stale = false;
+  }
   pick(false);
   if (f == null) { $('code').focus(); return; }
   open('v');
@@ -162,10 +231,7 @@ function rest() {
 function problem(p) {
   $('problem').hidden = !p;
   if (!p) return;
-  if (p.file === 'v' && texts.lib != null && p.line) {
-    const n = texts.lib.split('\n').length;
-    p = p.line > n ? { ...p, line: p.line - n } : { ...p, file: 'lib' };
-  }
+  if (p.file === 'v' && p.line) { const [f, line] = locate(p.line); p = { ...p, file: f, line }; }
   if (p.file && p.file !== file && texts[p.file] != null) open(p.file);
   $('problem').textContent = p.line ? `Line ${p.line}: ${p.msg}` : p.msg;
   const g = $('gutter').children[p.line - 1];
@@ -178,12 +244,16 @@ $('designs').onclick = e => e.target.dataset.d && choose(e.target.dataset.d);
 function choose(id) {
   design = DESIGNS.find(d => d.id === id);
   texts = {};
-  for (const [k, n] of Object.entries(design.files)) texts[k] = store.get(n) ?? A.src[n];
+  if (design.own) {
+    const list = loadOwn();
+    design.files = list.length ? Object.fromEntries(list.map(([k, n]) => [k, n])) : { v: 'main.v' };
+    for (const [k, , t] of list) texts[k] = t;
+  } else for (const [k, n] of Object.entries(design.files)) texts[k] = store.get(n) ?? A.src[n];
   idle = stale = false;
   for (const b of $('designs').children) b.setAttribute('aria-current', b.dataset.d === id);
   problem(null); pick(false); open(Object.keys(design.files)[0]);
   if (!design.own) return build();
-  if (texts.v?.trim()) return build();
+  if (Object.values(texts).some(t => t.trim())) return build();
   rest();
   if (texts.v == null) pick(true);
 }
@@ -197,8 +267,7 @@ function clear() {
 }
 function build() {
   stale = idle = false; problem(null); clear(); stage(0); phase = 'Synthesising'; edited();
-  // Library files go first, so the design's own module is the top one
-  send('build', { id: ++seq, src: texts.lib == null ? texts.v : texts.lib + '\n' + texts.v, asm: texts.asm, seed: seed++ });
+  send('build', { id: ++seq, src: order().map(k => texts[k]).join('\n'), asm: texts.asm, seed: seed++ });
 }
 $('build').onclick = build;
 const stage = n => [...$('steps').children].forEach((l, i) => l.className = i < n ? 'ok' : i === n ? 'on' : '');
@@ -210,8 +279,10 @@ worker.onmessage = ({ data: m }) => {
   if (m.t === 'error' || m.t === 'fail') { phase = 'problem'; problem(m); stage(-1); $('pace').textContent = 'Fix the problem in the source, then build again.'; }
   else if (m.t === 'synth') {
     synth = m.s; size = synth.size; view = null; stage(1); phase = 'Placing'; took = m.ms;
-    // With a library file in front, the line numbers in warnings would be off
-    $('notes').hidden = !synth.warnings.length || texts.lib != null;
+    // Warnings count lines through all the files, so say which file each is in
+    const many = order().length > 1;
+    synth.warnings = synth.warnings.map(w => w.replace(/\bline (\d+)/, (_, n) => { const [f, l] = locate(+n); return `${many ? design.files[f] + ' ' : ''}line ${l}`; }));
+    $('notes').hidden = !synth.warnings.length;
     $('notes').textContent = synth.warnings.map(w => w[0].toUpperCase() + w.slice(1) + '.').join('\n');
     $('s0').textContent = `${num(synth.luts)} lookup tables, ${num(synth.ffs)} flip-flops${synth.rams ? `, ${synth.rams} memories` : ''}. ${ms(m.ms)}`;
   } else if (m.t === 'place') {

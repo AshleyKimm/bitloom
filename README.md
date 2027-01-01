@@ -50,9 +50,11 @@ earlier step shows up as a broken design.
 - `counter.v`: a small one to edit first.
 
 ## Write your own
-The **Your own** tab starts from a blank file or from one of three starters:
-lights and switches, a screen with arrow keys, or a text printer. Your code is
-saved in your browser. Output names decide what you see:
+The **Your own** tab starts from a blank file or from one of four starters:
+lights and switches, a screen with arrow keys, a text printer, or a design in
+two files. Add as many files as you like; they are built together, and the
+top-level module goes in the first one. Your code is saved in your browser.
+Output names decide what you see:
 
 | Outputs | Shown as |
 | --- | --- |
