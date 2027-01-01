@@ -94,3 +94,38 @@ fn complete_case_is_not_a_latch() {
         200,
     );
 }
+
+/// Strings are numbers: compared with the same values written in hex.
+#[test]
+fn strings_are_numbers() {
+    let (d, _) = front(
+        r#"module m(input [7:0] a, output same, output one, output pad, output cut, output long, output none, output hit);
+            localparam [23:0] P = "abc";
+            wire [31:0] w = "abc";
+            wire [15:0] n = "abc";
+            wire [159:0] l = "0123456789abcdefghij";
+            assign same = "A\n\t\\\"" == 40'h410a095c22;
+            assign one = P == 24'h616263;
+            assign pad = w == 32'h00616263;
+            assign cut = n == 16'h6263;
+            assign long = l[159:152] == 8'h30 && l[39:32] == 8'h66 && l[7:0] == 8'h6a;
+            assign none = "" == 8'h00;
+            assign hit = a == "q";
+        endmodule"#,
+    );
+    for (name, l) in d.outputs.iter().map(|o| (&o.name, o.bits[0])) {
+        assert!(name == "hit" || l == 1, "{name} should be constant 1");
+    }
+    cosim("module m(input clk, input [7:0] a, output reg [23:0] q); always @(posedge clk) case (a) \"q\": q <= \"yes\"; default: q <= {\"n\", a, \"!\"}; endcase endmodule", 9, 2000);
+    fails("module m(output [7:0] a); assign a = \"\u{e9}\"; endmodule", "ASCII");
+    fails("module m(output [7:0] a); assign a = \"\\q\"; endmodule", "backslash");
+}
+
+/// The starters offered by "Your own" must compile cleanly and work.
+#[test]
+fn starters() {
+    for src in [include_str!("../designs/start-lights.v"), include_str!("../designs/start-screen.v"), include_str!("../designs/start-text.v")] {
+        assert_eq!(front(src).0.warnings, Vec::<String>::new());
+        cosim(src, 11, 30_000);
+    }
+}

@@ -30,6 +30,14 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) mi
 #code { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: none; color: transparent; caret-color: var(--ink); resize: none; font: inherit; overflow: hidden; outline-offset: -3px; }
 #code::selection { background: #ffc91499; }
 #paint i { color: #80661f; font-style: normal; } #paint b { font-weight: 600; } #paint u { color: #0b7168; text-decoration: none; } #paint s { color: #b3174b; text-decoration: none; }
+#starts { flex: 1; overflow: auto; padding: 8px 20px 20px; }
+#starts h2 { margin: 0 0 4px; font-size: 24px; letter-spacing: -0.02em; } #starts p { margin: 0 0 14px; }
+#starts button { display: block; width: 100%; text-align: left; border-radius: 12px; padding: 12px 16px; margin-bottom: 8px; line-height: 1.4; }
+#starts button b { display: block; font-size: 17px; }
+#starts button:hover { background: var(--lamp); }
+#code::placeholder { color: #80661f; opacity: 1; }
+#notes { margin: 0; padding: 10px 14px; background: var(--deep); font-size: 14px; max-height: 120px; overflow: auto; white-space: pre-line; }
+#stage #guide { gap: 2px; } #guide dt { font-weight: 700; } #stage #guide dd { margin: 0 0 12px; } #guide code { font: 13px var(--code); font-stretch: 75%; }
 #problem { margin: 0; padding: 10px 14px; background: #c21d3a; color: #fff; }
 #build { margin: 12px; min-height: 50px; font-size: 18px; font-weight: 700; background: var(--ink); color: var(--lamp); border-radius: 12px; }
 #build:hover { background: #3b2a10; }

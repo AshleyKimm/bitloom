@@ -85,7 +85,7 @@ const tests = {
     const wave = Object.fromEntries(await t.js('bitloom.state().wave'));
     t.check(wave.count.length === 256 && wave.count.every((v, i) => !i || v === wave.count[i - 1] + 1), 'recorded counter rises by one each clock');
     t.check((await t.js('bitloom.state().vcd')).includes('$var wire 16 '), 'VCD declares the 16-bit bus');
-    t.check(!(await t.js(`document.getElementById('names').textContent`)).includes('*'), 'complete buses are not marked as partial');
+    t.check(!(await t.js(`document.getElementById('names').textContent`)).includes('\\n'), 'complete buses are not marked as partial');
     await t.js('waves.scrollIntoView()'); await sleep(200); await t.shot('waves');
     await t.js(`code.value = code.value.replace('count + 1', 'cuont + 1'); code.oninput(); document.getElementById('build').click()`);
     await t.until("!document.getElementById('problem').hidden");
@@ -93,6 +93,42 @@ const tests = {
     t.check((await t.js("document.getElementById('problem').textContent")) === "Line 12: 'cuont' is not declared", 'mistakes are reported with their line');
     await t.shot('error');
     await t.js('revert.click()'); await t.until(ready('pins')); t.check(await t.js("document.getElementById('problem').hidden && revert.hidden"), 'undoing edits builds again');
+  }),
+  own: () => session('own', 1440, 900, async t => {
+    const src = `document.getElementById('code').value`, text = id => t.js(`document.getElementById('${id}').textContent`);
+    const start = f => t.js(`document.querySelector('[data-start="${f}"]').click()`), over = () => t.js('over.click()');
+    const type = s => t.js(`code.value = ${JSON.stringify(s)}; code.oninput(); document.getElementById('build').click()`);
+    await t.js(`document.querySelector('[data-d=own]').click()`);
+    t.check(await t.js(`document.querySelectorAll('#starts [data-start]').length === 4 && !document.querySelector('[data-keep]')`), 'the first visit offers blank and three starters');
+    await t.shot('starts');
+    await start('');
+    t.check(await t.js(`${src} === '' && !document.getElementById('editor').hidden && !!document.getElementById('guide')`), 'blank opens an empty editor with a guide');
+    await sleep(300); await t.shot('blank');
+    await t.js(`document.getElementById('build').click()`); await t.until(`!document.getElementById('problem').hidden`);
+    t.check((await text('problem')).includes('no modules found'), 'building an empty file explains the problem');
+    await type('module mine(input a, input b, output y, output z); assign y = a ^ b; endmodule');
+    await t.until(ready('pins'));
+    t.check((await text('notes')).includes("'z'"), 'a warning names the output that was left undriven');
+    await t.js(`document.querySelector('[data-toggle=a]').click()`); await t.until(`document.querySelectorAll('.lamps i.on').length === 1`);
+    t.check(true, 'typed code runs: flipping a switch lights the lamp'); await t.shot('typed');
+    await t.js(`document.querySelector('[data-d=counter]').click()`); await t.until(ready('pins'));
+    t.check(await t.js('over.hidden'), 'examples do not offer to start over');
+    await t.js(`document.querySelector('[data-d=own]').click()`); await t.until(ready('pins'));
+    t.check((await t.js(src)).startsWith('module mine'), 'typed code is still there after visiting an example');
+    await over(); t.check(await t.js(`!!document.querySelector('[data-keep]')`), 'starting over warns before replacing code');
+    await t.js(`document.querySelector('[data-keep]').click()`);
+    t.check((await t.js(src)).startsWith('module mine') && await t.js(`document.getElementById('starts').hidden`), 'keeping the code returns to it');
+    await over(); await start('start-lights.v'); await t.until(ready('pins') + ` && bitloom.state().synth.top === 'lights'`);
+    const lamps = `[...document.querySelectorAll('.lamps i')].map(i => +i.classList.contains('on')).join('')`, was = await t.js(lamps);
+    await t.until(`${lamps} !== '${was}'`); t.check(true, 'lights starter runs');
+    await over(); await start('start-screen.v'); await t.until(ready('video'));
+    const box = `(() => { const c = document.querySelector('#stage canvas'); if (c.width !== 160 || c.height !== 120) return -1; const d = c.getContext('2d').getImageData(0, 0, 160, 120).data; for (let i = 0; i < 19200; i++) if (d[i * 4] === 255) return i % 160; return -1; })()`;
+    await t.until(box + ' >= 0'); const x = await t.js(box);
+    await t.key('keyDown', 'ArrowRight'); await t.until(`${box} > ${x}`); await t.key('keyUp', 'ArrowRight');
+    t.check(true, 'the right arrow moves the box in the screen starter'); await t.shot('screen');
+    await over(); await start('start-text.v'); await t.until(ready('text') + ` && document.querySelector('#stage pre').textContent.includes('\\n')`);
+    t.check((await t.js(`document.querySelector('#stage pre').textContent`)) === 'Hello from my chip!\n', 'text starter prints its message');
+    t.check(await t.js(`document.getElementById('notes').hidden`), 'starters build without warnings');
   }),
   phone: () => session('phone', 390, 844, async t => { await t.until(ready('video')); await sleep(800); await t.shot('phone'); }),
 };

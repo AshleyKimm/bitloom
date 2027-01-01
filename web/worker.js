@@ -6,6 +6,7 @@ const later = () => new Promise(r => setTimeout(r));
 onmessage = async ({ data: m }) => {
   if (m.cmd === 'init') wasm = await WebAssembly.compile(m.wasm);
   else if (m.cmd === 'build') build(m).catch(e => m.id === job && postMessage({ t: 'fail', id: m.id, msg: String(e.message || e) }));
+  else if (m.cmd === 'stop') { job = m.id; clearTimeout(timer); chip = sim = null; }
   else if (m.cmd === 'input' && chip) { chip.set(m.pin, m.v); sim.held[m.pin] = m.v; }
   else if (m.cmd === 'rate' && sim) sim.rate = m.rate;
   else if (m.cmd === 'pause' && sim) { sim.paused = m.on; if (!m.on) tick(); }

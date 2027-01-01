@@ -153,7 +153,8 @@ fn lex_chars(
             let s = i + 1;
             i = s;
             while i < b.len() && b[i] != '"' && b[i] != '\n' {
-                i += 1;
+                // An escaped quote does not end the string
+                i += 1 + (b[i] == '\\' && matches!(b.get(i + 1), Some('"' | '\\'))) as usize;
             }
             if b.get(i) != Some(&'"') {
                 return err(pos, "unterminated string");

@@ -10,8 +10,17 @@ const DESIGNS = [
     pad: [['btn[0]', 'Up', 'ArrowUp', 'w'], ['btn[1]', 'Left', 'ArrowLeft', 'a'], ['btn[2]', 'Down', 'ArrowDown', 's'], ['btn[3]', 'Right', 'ArrowRight', 'd']] },
   { id: 'riscv', name: 'RISC-V processor', files: { asm: 'mandel.s', v: 'riscv.v', lib: 'cpu.v' } },
   { id: 'counter', name: 'Counter', files: { v: 'counter.v' } },
+  { id: 'own', name: 'Your own', own: true, files: { v: 'yours.v' },
+    note: ['Steer with the arrow keys. If they move the text cursor instead, click outside the code.', 'Hold a button to steer.'],
+    pad: [['btn[0]', 'Up', 'ArrowUp', 'w'], ['btn[1]', 'Left', 'ArrowLeft', 'a'], ['btn[2]', 'Down', 'ArrowDown', 's'], ['btn[3]', 'Right', 'ArrowRight', 'd']] },
 ];
-let design = DESIGNS[0], file = 'v', texts = {}, seq = 0, seed = 1, stale = false;
+const STARTS = [
+  ['', 'Blank', 'An empty file. Write everything yourself.'],
+  ['start-lights.v', 'Lights and switches', 'A light that runs along a row. The best place to begin.'],
+  ['start-screen.v', 'Screen and arrow keys', 'A box you can steer, ready to turn into a game.'],
+  ['start-text.v', 'Text printer', 'Prints a message one character at a time.'],
+];
+let design = DESIGNS[0], file = 'v', texts = {}, seq = 0, seed = 1, stale = false, idle = false;
 let synth = null, report = null, sites = null, wires = null, size = 0, vals = null, prev = null, heat = null, kind = '';
 
 const store = {
@@ -45,12 +54,14 @@ function open(f) {
   file = f;
   $('code').value = texts[f];
   $('files').innerHTML = Object.entries(design.files).map(([k, n]) => `<button role="tab" data-f="${k}" aria-selected="${k === f}">${n}</button>`).join('');
+  $('code').placeholder = design.own ? 'module my_chip (\n    input  wire clk,\n    ...' : '';
   paint(); edited();
   $('editor').scrollTo(0, 0);
 }
 function edited() {
-  $('revert').hidden = Object.entries(design.files).every(([k, n]) => texts[k] === A.src[n]);
-  $('build').textContent = stale ? 'Build my changes' : 'Build again';
+  $('over').hidden = !design.own || !$('starts').hidden;
+  $('revert').hidden = design.own || Object.entries(design.files).every(([k, n]) => texts[k] === A.src[n]);
+  $('build').textContent = idle ? 'Build chip' : stale ? 'Build my changes' : 'Build again';
 }
 $('files').onclick = e => e.target.dataset.f && open(e.target.dataset.f);
 $('code').oninput = () => {
@@ -65,6 +76,41 @@ $('code').onkeydown = e => {
   if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); $('code').setRangeText('    ', $('code').selectionStart, $('code').selectionEnd, 'end'); $('code').oninput(); }
 };
 $('revert').onclick = () => { for (const [k, n] of Object.entries(design.files)) { texts[k] = A.src[n]; store.set(n, null); } stale = true; problem(null); open(file); build(); };
+// ---- Writing your own ----
+$('over').onclick = () => pick(true);
+function pick(on) {
+  $('starts').hidden = !on;
+  $('editor').hidden = $('build').hidden = on;
+  if (on) {
+    const mine = (texts.v ?? '').trim() && !STARTS.some(([f]) => f && texts.v === A.src[f]);
+    $('starts').innerHTML = `<h2>Make your own chip</h2><p>${mine ? 'Choosing one of these replaces the code you have now.' : 'Pick something to start from. Your code is saved in this browser.'}</p>` +
+      (mine ? '<button data-keep><b>Keep my code</b>Go back to the editor.</button>' : '') +
+      STARTS.map(([f, n, what]) => `<button data-start="${f}"><b>${n}</b>${what}</button>`).join('');
+    problem(null); $('notes').hidden = true;
+  }
+  edited();
+}
+$('starts').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const f = b.dataset.start;
+  if (f != null) { texts.v = f ? A.src[f] : ''; store.set('yours.v', texts.v); stale = false; }
+  pick(false);
+  if (f == null) { $('code').focus(); return; }
+  open('v');
+  // Let the keys reach the chip, not the editor
+  $('code').blur();
+  if (f) build(); else { rest(); $('code').focus(); }
+};
+// Nothing built yet: explain how a chip's pins become something to look at
+function rest() {
+  idle = true; clear(); send('stop', { id: ++seq }); stage(-1); edited();
+  $('stage').innerHTML = `<dl id="guide">
+    <dt>Lights and switches</dt><dd>Every output is shown as lights and every input as a switch.</dd>
+    <dt>A screen</dt><dd>Name your outputs <code>rgb[5:0]</code>, <code>de</code> and <code>vsync</code>. An input <code>btn[3:0]</code> follows the arrow keys.</dd>
+    <dt>Text</dt><dd>Name your outputs <code>tx_valid</code> and <code>tx_data[7:0]</code>.</dd></dl>`;
+  $('pace').textContent = 'Write a module, then build it. The clock can have any name.';
+  draw();
+}
 function problem(p) {
   $('problem').hidden = !p;
   if (!p) return;
@@ -85,16 +131,24 @@ function choose(id) {
   design = DESIGNS.find(d => d.id === id);
   texts = {};
   for (const [k, n] of Object.entries(design.files)) texts[k] = store.get(n) ?? A.src[n];
+  idle = stale = false;
   for (const b of $('designs').children) b.setAttribute('aria-current', b.dataset.d === id);
-  problem(null); open(Object.keys(design.files)[0]); build();
+  problem(null); pick(false); open(Object.keys(design.files)[0]);
+  if (!design.own) return build();
+  if (texts.v?.trim()) return build();
+  rest();
+  if (texts.v == null) pick(true);
 }
-function build() {
-  stale = false; problem(null); edited();
+function clear() {
+  $('notes').hidden = true;
   synth = report = sites = wires = vals = prev = heat = null; hover = -1;
   ['s0', 's1', 's2', 's3', 's4'].forEach(i => $(i).textContent = '');
   tape = null; $('scope').hidden = true; $('record').disabled = $('vcd').disabled = true;
   $('wavenote').textContent = 'Record to see every register, input and output, clock by clock.';
-  stage(0); device('');
+  device('');
+}
+function build() {
+  stale = idle = false; problem(null); edited(); clear(); stage(0);
   // Library files go first, so the design's own module is the top one
   send('build', { id: ++seq, src: texts.lib == null ? texts.v : texts.lib + '\n' + texts.v, asm: texts.asm, seed: seed++ });
 }
@@ -108,6 +162,9 @@ worker.onmessage = ({ data: m }) => {
   if (m.t === 'error' || m.t === 'fail') { problem(m); stage(-1); $('pace').textContent = 'Fix the problem in the source, then build again.'; }
   else if (m.t === 'synth') {
     synth = m.s; size = synth.size; view = null; stage(1);
+    // With a library file in front, the line numbers in warnings would be off
+    $('notes').hidden = !synth.warnings.length || texts.lib != null;
+    $('notes').textContent = synth.warnings.map(w => w[0].toUpperCase() + w.slice(1) + '.').join('\n');
     $('s0').textContent = `${num(synth.luts)} lookup tables, ${num(synth.ffs)} flip-flops${synth.rams ? `, ${synth.rams} memories` : ''}. ${ms(m.ms)}`;
   } else if (m.t === 'place') {
     if (m.size !== size) { size = m.size; view = null; }
@@ -158,6 +215,7 @@ function device(k) {
   } else if (design.pad?.every(([p]) => report.inputs.includes(p))) {
     $('keys').innerHTML = `<p>${design.note[+mobile]}</p>` + design.pad.map(([p, n]) => `<button data-hold="${p}">${n}</button>`).join('');
     for (const [p, , ...keys] of design.pad) for (const k of keys) keymap[k] = p;
+    if (design.own) $('keys').innerHTML += report.inputs.filter(p => !design.pad.some(b => b[0] === p)).map(p => `<button data-toggle="${esc(p)}" aria-pressed="false">${esc(p)}</button>`).join('');
   } else {
     $('keys').innerHTML = report.inputs.map(p => `<button data-toggle="${esc(p)}" aria-pressed="false">${esc(p)}</button>`).join('');
   }

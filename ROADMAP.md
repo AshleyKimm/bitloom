@@ -16,6 +16,8 @@ Working notes for continuing development. Check each item with
 - Cut rewriting on the logic graph, with fanout counts recounted in test builds
 - `bench` command and a benchmark table in the README
 - Browser app with live chip map
+- "Your own" tab: blank file or starters, with compiler warnings shown
+- Strings as values
 
 ## Next
 Nothing planned. Everything above is built and tested.

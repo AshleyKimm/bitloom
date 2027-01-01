@@ -45,6 +45,19 @@ earlier step shows up as a broken design.
 - `riscv.v`: the processor with a text port. It runs `mandel.s`, which draws the Mandelbrot set.
 - `counter.v`: a small one to edit first.
 
+## Write your own
+The **Your own** tab starts from a blank file or from one of three starters:
+lights and switches, a screen with arrow keys, or a text printer. Your code is
+saved in your browser. Output names decide what you see:
+
+| Outputs | Shown as |
+| --- | --- |
+| `rgb[5:0]`, `de`, `vsync` | A screen, up to 320x240; an input `btn[3:0]` follows the arrow keys |
+| `tx_valid`, `tx_data[7:0]` | Printed text; an optional `halted` stops the chip |
+| Anything else | Lights, with a switch for every input |
+
+![A starter design: a box steered around a chequered screen](docs/own.png)
+
 ## Carry chains
 Each logic cell passes a carry straight to the next one, so an adder bit costs
 one cell and very little delay. The lookup table computes "propagate", which
@@ -92,7 +105,7 @@ used while tuning the toolchain, so they are not an independent test.
 - **Processor**: random programs must print the same results on the core and on a separate instruction-set simulator.
 - **Snake**: the game plays itself for hundreds of moves while the test checks the rules from the picture alone.
 - **Generated code**: the WebAssembly must match the interpreter on every signal checked.
-- **Page**: headless Chrome builds each design, plays Pong and checks error messages.
+- **Page**: headless Chrome builds each design, plays Pong, writes its own circuit from a blank file, tries every starter and checks error messages.
 
 The proof starts from the elaborated logic, so the Verilog front end itself is
 covered by the tests above rather than by the proof.

@@ -21,12 +21,15 @@
     <div class="bar">
       <div id="files" role="tablist"></div>
       <button id="revert" class="quiet" hidden>Undo my edits</button>
+      <button id="over" class="quiet" hidden>Start over</button>
     </div>
+    <div id="starts" hidden></div>
     <div id="editor">
       <pre id="gutter" aria-hidden="true"></pre>
       <div id="pane"><pre id="paint" aria-hidden="true"></pre><textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Source code"></textarea></div>
     </div>
     <p id="problem" role="alert" hidden></p>
+    <p id="notes" hidden></p>
     <button id="build">Build chip</button>
   </section>
 

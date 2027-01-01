@@ -32,6 +32,33 @@ const KEYWORDS: &[&str] = &[
     "function", "endfunction", "while", "repeat", "forever", "task", "endtask",
 ];
 
+/// A string is an unsigned number with 8 bits per character, first one highest.
+fn string(s: &str, pos: Pos) -> Res<Ex> {
+    let mut bytes = vec![];
+    let mut it = s.chars();
+    while let Some(c) = it.next() {
+        let c = match c {
+            '\\' => match it.next() {
+                Some('n') => '\n',
+                Some('t') => '\t',
+                Some(c @ ('\\' | '"')) => c,
+                _ => return err(pos, "a backslash in a string must be followed by n, t, \\ or \""),
+            },
+            c if c.is_ascii() => c,
+            c => return err(pos, format!("'{c}' is not an ASCII character, so it doesn't fit in 8 bits")),
+        };
+        bytes.push(c as u8);
+    }
+    if bytes.is_empty() {
+        bytes.push(0);
+    }
+    let parts = bytes.chunks(16).map(|b| {
+        let val = b.iter().fold(0, |v, &c| v << 8 | c as u128);
+        Expr { k: Ex::Num { width: Some(8 * b.len() as u32), val, dontcare: 0, signed: false }, pos }
+    });
+    Ok(Ex::Concat(parts.collect()))
+}
+
 fn show(t: &Tok) -> String {
     match t {
         Tok::Id(s) => format!("'{s}'"),
@@ -745,6 +772,10 @@ impl P {
                     _ => return err(pos, format!("system function '${s}' is not supported")),
                 };
                 Ok(Expr { k, pos })
+            }
+            Tok::Str(s) => {
+                self.next();
+                Ok(Expr { k: string(&s, pos)?, pos })
             }
             Tok::Id(_) => {
                 let n = self.ident()?;
